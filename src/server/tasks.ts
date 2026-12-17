@@ -1,6 +1,6 @@
 import "server-only";
 import { TZDate } from "@date-fns/tz";
-import { and, asc, count, eq, inArray, isNull, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, eq, gte, inArray, isNull, lt, ne, or, sql, type SQL } from "drizzle-orm";
 import type { z } from "zod";
 import { activityLabel, changeSummary } from "@/lib/activity-summary";
 import { fromLocalInput } from "@/lib/format";
@@ -95,11 +95,11 @@ export async function myDayTasks(ownerId: string, now = new Date()) {
   const { start, end } = localDayBounds(now);
   return listTasks(
     ownerId,
-    sql`(
-      (${t.status} <> 'done' and ${t.dueAt} < ${end})
-      or (${t.status} <> 'done' and ${t.myDayOn} = ${todayKey(now)})
-      or (${t.status} = 'done' and ${t.completedAt} >= ${start})
-    )`,
+    or(
+      and(ne(t.status, "done"), lt(t.dueAt, end)),
+      and(ne(t.status, "done"), eq(t.myDayOn, todayKey(now))),
+      and(eq(t.status, "done"), gte(t.completedAt, start)),
+    ),
   );
 }
 
@@ -107,10 +107,7 @@ export async function myDayTasks(ownerId: string, now = new Date()) {
 export async function upcomingTasks(ownerId: string, days = 7, now = new Date()) {
   const { end } = localDayBounds(now);
   const until = new Date(end.getTime() + days * 86_400_000);
-  return listTasks(
-    ownerId,
-    sql`${t.status} <> 'done' and ${t.dueAt} >= ${end} and ${t.dueAt} < ${until}`,
-  );
+  return listTasks(ownerId, and(ne(t.status, "done"), gte(t.dueAt, end), lt(t.dueAt, until)));
 }
 
 /** Builds an RRULE from the repeat choice and the due date (in Dhaka). */
@@ -276,11 +273,17 @@ export async function setTaskStatus(ownerId: string, id: string, status: Status)
   });
 }
 
+/** Quick-add due time: 17:00 today (Dhaka), or 23:59 once it's past 17:00, so it isn't born overdue. */
+export function quickDue(now = new Date()): Date {
+  const { start } = localDayBounds(now);
+  const five = new Date(start.getTime() + 17 * 3_600_000);
+  return now < five ? five : new Date(start.getTime() + (24 * 60 - 1) * 60_000);
+}
+
 export async function quickAddTask(ownerId: string, v: z.output<typeof quickTaskInput>) {
   const projectId = v.projectId || null;
   await assertProject(ownerId, projectId);
-  const { start } = localDayBounds();
-  const dueAt = v.due === "today" ? new Date(start.getTime() + 17 * 3_600_000) : null;
+  const dueAt = v.due === "today" ? quickDue() : null;
   return db.transaction(async (tx) => {
     const [row] = await tx
       .insert(t)

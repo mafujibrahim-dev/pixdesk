@@ -1,4 +1,5 @@
 import type { LucideIcon } from "lucide-react";
+import Link from "next/link";
 import { Button } from "@/components/ui/button";
 
 /** Every empty list shows what will appear and one clear action. */
@@ -7,12 +8,15 @@ export function EmptyState({
   title,
   body,
   cta,
+  href,
   note,
 }: {
   icon: LucideIcon;
   title: string;
   body: string;
   cta: string;
+  /** Where the CTA goes. Without it the button is a disabled placeholder (section not built yet). */
+  href?: string;
   note?: string;
 }) {
   return (
@@ -22,11 +26,16 @@ export function EmptyState({
       </div>
       <h2 className="text-lg font-semibold">{title}</h2>
       <p className="text-muted-foreground mt-1 max-w-sm text-sm">{body}</p>
-      {/* Actions are wired up in the phase that builds each section. */}
-      <Button className="mt-6" disabled={Boolean(note)} title={note}>
-        {cta}
-      </Button>
-      {note ? <p className="text-muted-foreground mt-3 text-xs">{note}</p> : null}
+      {href ? (
+        <Button asChild className="mt-6">
+          <Link href={href}>{cta}</Link>
+        </Button>
+      ) : (
+        <Button className="mt-6" disabled title={note}>
+          {cta}
+        </Button>
+      )}
+      {note && !href ? <p className="text-muted-foreground mt-3 text-xs">{note}</p> : null}
     </div>
   );
 }
