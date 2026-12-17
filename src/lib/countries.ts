@@ -26,7 +26,7 @@ export function isCountryCode(code: string): code is CountryCode {
 /** Timezones used in a country, the main one first. */
 export function countryTimezones(code: string | null | undefined): string[] {
   if (!code) return [];
-  const zones = ct.getCountry(code)?.timezones ?? [];
+  const zones: string[] = ct.getCountry(code)?.timezones ?? [];
   const main = MAIN_TIMEZONE[code];
   return main && zones.includes(main) ? [main, ...zones.filter((z) => z !== main)] : zones;
 }
