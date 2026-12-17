@@ -1,0 +1,88 @@
+import "server-only";
+import { and, eq, isNull, type SQL } from "drizzle-orm";
+import type { PgColumn } from "drizzle-orm/pg-core";
+import { revalidatePath } from "next/cache";
+import type { z } from "zod";
+import { db, schema } from "@/db";
+import { requireOwner } from "@/lib/auth/session";
+import { messages } from "@/lib/i18n";
+
+export { db, schema };
+export type Db = typeof db;
+export type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
+export type DbOrTx = Db | Tx;
+
+export type ActionResult<T = undefined> =
+  { ok: true; data: T } | { ok: false; error: string; fieldErrors?: Record<string, string> };
+
+/** Rows that belong to the owner and are not in Trash. Drizzle bypasses RLS: always use this. */
+export function live(table: { ownerId: PgColumn; deletedAt: PgColumn }, ownerId: string): SQL {
+  return and(eq(table.ownerId, ownerId), isNull(table.deletedAt))!;
+}
+
+/** Owned rows, including ones in Trash. */
+export function owned(table: { ownerId: PgColumn }, ownerId: string): SQL {
+  return eq(table.ownerId, ownerId);
+}
+
+export type EntityType = "client" | "project" | "task" | "note" | "link" | "update" | "checklist";
+
+/** Writes one activity-log row. `summary` follows "Entity: Before → After". */
+export async function logActivity(
+  tx: DbOrTx,
+  ownerId: string,
+  entry: {
+    entityType: EntityType;
+    entityId: string;
+    action: string;
+    summary: string;
+    field?: string;
+    before?: unknown;
+    after?: unknown;
+  },
+) {
+  await tx.insert(schema.activityLog).values({
+    ownerId,
+    entityType: entry.entityType,
+    entityId: entry.entityId,
+    action: entry.action,
+    field: entry.field ?? null,
+    before: entry.before === undefined ? null : entry.before,
+    after: entry.after === undefined ? null : entry.after,
+    summary: entry.summary,
+  });
+}
+
+/**
+ * Wraps every Server Action: checks the session, validates input with Zod, runs `fn`,
+ * refreshes cached pages, and turns failures into a friendly message (never a stack trace).
+ */
+export async function action<S extends z.ZodType, T>(
+  inputSchema: S,
+  input: unknown,
+  fn: (data: z.infer<S>, ownerId: string) => Promise<T | ActionResult<T>>,
+): Promise<ActionResult<T>> {
+  const owner = await requireOwner();
+  const parsed = inputSchema.safeParse(input);
+  if (!parsed.success) {
+    const fieldErrors: Record<string, string> = {};
+    for (const issue of parsed.error.issues) {
+      const key = issue.path.join(".");
+      if (key && !fieldErrors[key]) fieldErrors[key] = issue.message;
+    }
+    return { ok: false, error: messages.errors.invalid, fieldErrors };
+  }
+  try {
+    const out = await fn(parsed.data, owner.id);
+    revalidatePath("/", "layout");
+    if (out && typeof out === "object" && "ok" in out) return out as ActionResult<T>;
+    return { ok: true, data: out as T };
+  } catch (err) {
+    if (err instanceof UserError) return { ok: false, error: err.message };
+    console.error("[action]", err);
+    return { ok: false, error: messages.errors.generic };
+  }
+}
+
+/** An error whose message is safe and useful to show to the user. */
+export class UserError extends Error {}

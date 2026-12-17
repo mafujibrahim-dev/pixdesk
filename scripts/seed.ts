@@ -2,13 +2,15 @@
  * Fills the owner's account with realistic fake data for development.
  *
  *   pnpm db:seed            # refuses if clients already exist
- *   pnpm db:seed --reset    # deletes the owner's seed-able rows first (dev only)
+ *   pnpm db:seed --reset    # replaces earlier demo data (real data is never touched)
+ *   pnpm db:unseed          # removes all demo data
  *
  * Run `pnpm owner:create` first. All names, emails and phone numbers are fictional
  * (UK numbers use Ofcom's 07700 900xxx drama range, US numbers use 555-01xx).
  */
-import { eq, sql as dsql } from "drizzle-orm";
+import { and, eq, sql as dsql } from "drizzle-orm";
 import { localDateKey, localDayBounds } from "../src/lib/time";
+import { markCreatedInThisTransactionAsDemo, removeDemoData } from "./demo";
 import { connect, findUserId, requireEnv, schema } from "./lib";
 
 const s = schema;
@@ -174,9 +176,6 @@ const CLIENTS: SeedClient[] = [
 async function main() {
   const email = requireEnv("ALLOWED_EMAIL");
   const reset = process.argv.includes("--reset");
-  if (reset && process.env.NODE_ENV === "production") {
-    throw new Error("--reset is disabled when NODE_ENV=production.");
-  }
 
   const ownerId = await findUserId(email);
   if (!ownerId) throw new Error("Owner account not found. Run `pnpm owner:create` first.");
@@ -186,27 +185,16 @@ async function main() {
     const [{ count } = { count: 0 }] = await db
       .select({ count: dsql<number>`count(*)::int` })
       .from(s.clients)
-      .where(eq(s.clients.ownerId, ownerId));
+      .where(and(eq(s.clients.ownerId, ownerId), eq(s.clients.isDemo, true)));
 
     if (count > 0 && !reset) {
-      throw new Error(`${count} clients already exist. Use --reset to replace dev data.`);
+      throw new Error(`Demo data already exists (${count} clients). Use --reset to replace it.`);
     }
 
     await db.transaction(async (tx) => {
       if (reset) {
-        // Children first; tasks/checklists/updates cascade from projects.
-        for (const table of [
-          s.activityLog,
-          s.notifications,
-          s.attachments,
-          s.tasks,
-          s.projects,
-          s.clientNotes,
-          s.clients,
-        ]) {
-          await tx.delete(table).where(eq(table.ownerId, ownerId));
-        }
-        console.log("✓ Cleared previous dev data");
+        const removed = await removeDemoData(tx, ownerId);
+        console.log(`✓ Removed previous demo data (${removed.clients} clients)`);
       }
 
       const sources = await tx
@@ -568,10 +556,12 @@ async function main() {
         },
       ]);
 
+      await markCreatedInThisTransactionAsDemo(tx, ownerId);
+
       const [check] = await tx
         .select({ n: dsql<number>`count(*)::int` })
         .from(s.tasks)
-        .where(eq(s.tasks.ownerId, ownerId));
+        .where(and(eq(s.tasks.ownerId, ownerId), eq(s.tasks.isDemo, true)));
       console.log(
         `✓ Seeded ${CLIENTS.length} clients, ${projectRows.length} projects, ${check?.n ?? 0} tasks`,
       );

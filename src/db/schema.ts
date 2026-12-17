@@ -100,6 +100,8 @@ export const settings = pgTable(
     businessName: text("business_name").notNull().default("PixGads"),
     businessEmail: text("business_email"),
     businessWebsite: text("business_website").default("https://pixgads.com"),
+    /** Last time due/overdue notifications were generated; throttles the check. */
+    notificationsSyncedAt: timestamp("notifications_synced_at", { withTimezone: true }),
   },
   (t) => [uniqueIndex("settings_owner_unique").on(t.ownerId), ownerPolicy("settings")],
 ).enableRLS();
@@ -166,6 +168,10 @@ export const clients = pgTable(
       .array()
       .notNull()
       .default(sql`'{}'::text[]`),
+    /** Card order inside a pipeline column. */
+    sortOrder: integer("sort_order").notNull().default(0),
+    /** Fake data from `pnpm db:seed`; removed by `pnpm db:unseed`. */
+    isDemo: boolean("is_demo").notNull().default(false),
   },
   (t) => [
     index("clients_owner_stage_idx").on(t.ownerId, t.stage),
@@ -221,6 +227,9 @@ export const projects = pgTable(
     description: text("description"),
     /** Where the work came through (Upwork, Fiverr, Direct…); drives fee calculation in Phase 2. */
     sourcePlatform: text("source_platform"),
+    /** Card order inside a status column. */
+    sortOrder: integer("sort_order").notNull().default(0),
+    isDemo: boolean("is_demo").notNull().default(false),
   },
   (t) => [
     index("projects_owner_status_idx").on(t.ownerId, t.statusId),
@@ -246,6 +255,9 @@ export const tasks = pgTable(
     /** RFC 5545 RRULE, e.g. FREQ=WEEKLY;BYDAY=SU */
     recurrenceRule: text("recurrence_rule"),
     completedAt: timestamp("completed_at", { withTimezone: true }),
+    /** Pinned to My Day for this Dhaka date (YYYY-MM-DD). */
+    myDayOn: date("my_day_on"),
+    isDemo: boolean("is_demo").notNull().default(false),
   },
   (t) => [
     index("tasks_owner_due_idx").on(t.ownerId, t.dueAt),

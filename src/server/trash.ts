@@ -1,0 +1,455 @@
+import "server-only";
+import { and, eq, inArray, isNotNull, isNull, lt, or } from "drizzle-orm";
+import type { PgColumn } from "drizzle-orm/pg-core";
+import { fill, messages } from "@/lib/i18n";
+import { activityLabel } from "@/lib/activity-summary";
+import { db, logActivity, owned, schema as s, UserError, type EntityType, type Tx } from "./core";
+
+/**
+ * Soft delete with cascade. Deleting a parent stamps the same `deleted_at` on its live children,
+ * so restoring the parent brings back exactly what went with it (children trashed earlier stay).
+ */
+
+const TABLES = {
+  client: s.clients,
+  project: s.projects,
+  task: s.tasks,
+  note: s.clientNotes,
+  link: s.attachments,
+  update: s.projectUpdates,
+  checklist: s.checklistItems,
+} as const;
+
+export const TRASH_DAYS = 30;
+
+type Row = { id: string; deletedAt: Date | null; label: string; parent: ParentRef | null };
+type ParentRef = { type: EntityType; id: string };
+
+async function loadRow(tx: Tx, ownerId: string, type: EntityType, id: string): Promise<Row | null> {
+  switch (type) {
+    case "client": {
+      const [r] = await tx
+        .select({ id: s.clients.id, deletedAt: s.clients.deletedAt, label: s.clients.name })
+        .from(s.clients)
+        .where(and(owned(s.clients, ownerId), eq(s.clients.id, id)));
+      return r ? { ...r, parent: null } : null;
+    }
+    case "project": {
+      const [r] = await tx
+        .select({
+          id: s.projects.id,
+          deletedAt: s.projects.deletedAt,
+          label: s.projects.title,
+          clientId: s.projects.clientId,
+        })
+        .from(s.projects)
+        .where(and(owned(s.projects, ownerId), eq(s.projects.id, id)));
+      return r ? { ...r, parent: { type: "client", id: r.clientId } } : null;
+    }
+    case "task": {
+      const [r] = await tx
+        .select({
+          id: s.tasks.id,
+          deletedAt: s.tasks.deletedAt,
+          label: s.tasks.title,
+          projectId: s.tasks.projectId,
+        })
+        .from(s.tasks)
+        .where(and(owned(s.tasks, ownerId), eq(s.tasks.id, id)));
+      return r ? { ...r, parent: r.projectId ? { type: "project", id: r.projectId } : null } : null;
+    }
+    case "note": {
+      const [r] = await tx
+        .select({
+          id: s.clientNotes.id,
+          deletedAt: s.clientNotes.deletedAt,
+          label: s.clientNotes.body,
+          clientId: s.clientNotes.clientId,
+        })
+        .from(s.clientNotes)
+        .where(and(owned(s.clientNotes, ownerId), eq(s.clientNotes.id, id)));
+      return r ? { ...r, parent: { type: "client", id: r.clientId } } : null;
+    }
+    case "link": {
+      const [r] = await tx
+        .select({
+          id: s.attachments.id,
+          deletedAt: s.attachments.deletedAt,
+          label: s.attachments.label,
+          clientId: s.attachments.clientId,
+          projectId: s.attachments.projectId,
+        })
+        .from(s.attachments)
+        .where(and(owned(s.attachments, ownerId), eq(s.attachments.id, id)));
+      if (!r) return null;
+      const parent: ParentRef = r.projectId
+        ? { type: "project", id: r.projectId }
+        : { type: "client", id: r.clientId! };
+      return { ...r, parent };
+    }
+    case "update": {
+      const [r] = await tx
+        .select({
+          id: s.projectUpdates.id,
+          deletedAt: s.projectUpdates.deletedAt,
+          label: s.projectUpdates.body,
+          projectId: s.projectUpdates.projectId,
+        })
+        .from(s.projectUpdates)
+        .where(and(owned(s.projectUpdates, ownerId), eq(s.projectUpdates.id, id)));
+      return r ? { ...r, parent: { type: "project", id: r.projectId } } : null;
+    }
+    case "checklist": {
+      const [r] = await tx
+        .select({
+          id: s.checklistItems.id,
+          deletedAt: s.checklistItems.deletedAt,
+          label: s.checklistItems.text,
+          projectId: s.checklistItems.projectId,
+          taskId: s.checklistItems.taskId,
+        })
+        .from(s.checklistItems)
+        .where(and(owned(s.checklistItems, ownerId), eq(s.checklistItems.id, id)));
+      if (!r) return null;
+      const parent: ParentRef = r.taskId
+        ? { type: "task", id: r.taskId }
+        : { type: "project", id: r.projectId! };
+      return { ...r, parent };
+    }
+  }
+}
+
+/** Sets deleted_at on children of `type/id`. `match` selects which children: live ones, or ones stamped `at`. */
+async function cascade(
+  tx: Tx,
+  ownerId: string,
+  type: EntityType,
+  id: string,
+  match: "live" | Date,
+  value: Date | null,
+) {
+  const sel = (col: PgColumn) =>
+    match === "live" ? isNull(col) : eq(col, match);
+
+  let projectIds: string[] = [];
+  let taskIds: string[] = [];
+
+  if (type === "client") {
+    projectIds = (
+      await tx
+        .update(s.projects)
+        .set({ deletedAt: value })
+        .where(
+          and(owned(s.projects, ownerId), eq(s.projects.clientId, id), sel(s.projects.deletedAt)),
+        )
+        .returning({ id: s.projects.id })
+    ).map((r) => r.id);
+    await tx
+      .update(s.clientNotes)
+      .set({ deletedAt: value })
+      .where(
+        and(
+          owned(s.clientNotes, ownerId),
+          eq(s.clientNotes.clientId, id),
+          sel(s.clientNotes.deletedAt),
+        ),
+      );
+    await tx
+      .update(s.attachments)
+      .set({ deletedAt: value })
+      .where(
+        and(
+          owned(s.attachments, ownerId),
+          eq(s.attachments.clientId, id),
+          sel(s.attachments.deletedAt),
+        ),
+      );
+  }
+  if (type === "project") projectIds = [id];
+
+  if (projectIds.length) {
+    taskIds = (
+      await tx
+        .update(s.tasks)
+        .set({ deletedAt: value })
+        .where(
+          and(
+            owned(s.tasks, ownerId),
+            inArray(s.tasks.projectId, projectIds),
+            sel(s.tasks.deletedAt),
+          ),
+        )
+        .returning({ id: s.tasks.id })
+    ).map((r) => r.id);
+    await tx
+      .update(s.projectUpdates)
+      .set({ deletedAt: value })
+      .where(
+        and(
+          owned(s.projectUpdates, ownerId),
+          inArray(s.projectUpdates.projectId, projectIds),
+          sel(s.projectUpdates.deletedAt),
+        ),
+      );
+    await tx
+      .update(s.attachments)
+      .set({ deletedAt: value })
+      .where(
+        and(
+          owned(s.attachments, ownerId),
+          inArray(s.attachments.projectId, projectIds),
+          sel(s.attachments.deletedAt),
+        ),
+      );
+  }
+  if (type === "task") taskIds = [id];
+
+  const checklistParents = [
+    ...(projectIds.length ? [inArray(s.checklistItems.projectId, projectIds)] : []),
+    ...(taskIds.length ? [inArray(s.checklistItems.taskId, taskIds)] : []),
+  ];
+  if (checklistParents.length) {
+    await tx
+      .update(s.checklistItems)
+      .set({ deletedAt: value })
+      .where(
+        and(
+          owned(s.checklistItems, ownerId),
+          or(...checklistParents),
+          sel(s.checklistItems.deletedAt),
+        ),
+      );
+  }
+}
+
+export async function softDelete(ownerId: string, type: EntityType, id: string) {
+  return db.transaction(async (tx) => {
+    const row = await loadRow(tx, ownerId, type, id);
+    if (!row || row.deletedAt) throw new UserError(messages.trash.notFound);
+    const now = new Date();
+    const table = TABLES[type];
+    await tx.update(table).set({ deletedAt: now }).where(eq(table.id, id));
+    await cascade(tx, ownerId, type, id, "live", now);
+    await logActivity(tx, ownerId, {
+      entityType: type,
+      entityId: id,
+      action: "deleted",
+      summary: `${activityLabel(type, row.label)}: ${messages.activity.deleted}`,
+    });
+    return { label: row.label };
+  });
+}
+
+export async function restore(ownerId: string, type: EntityType, id: string) {
+  return db.transaction(async (tx) => {
+    const row = await loadRow(tx, ownerId, type, id);
+    if (!row?.deletedAt) throw new UserError(messages.trash.notFound);
+    if (row.parent) {
+      const parent = await loadRow(tx, ownerId, row.parent.type, row.parent.id);
+      if (parent?.deletedAt) {
+        throw new UserError(fill(messages.trash.parentInTrash, { parent: parent.label }));
+      }
+    }
+    const table = TABLES[type];
+    await tx.update(table).set({ deletedAt: null }).where(eq(table.id, id));
+    await cascade(tx, ownerId, type, id, row.deletedAt, null);
+    await logActivity(tx, ownerId, {
+      entityType: type,
+      entityId: id,
+      action: "restored",
+      summary: `${activityLabel(type, row.label)}: ${messages.activity.restored}`,
+    });
+    return { label: row.label };
+  });
+}
+
+/** Deletes for good. Foreign keys cascade to children (tasks → checklists, projects → tasks…). */
+async function hardDelete(tx: Tx, ownerId: string, type: EntityType, ids: string[]) {
+  if (!ids.length) return;
+  if (type === "client") {
+    // projects.client_id is ON DELETE RESTRICT, so remove the client's projects first.
+    await tx
+      .delete(s.projects)
+      .where(and(owned(s.projects, ownerId), inArray(s.projects.clientId, ids)));
+  }
+  const table = TABLES[type];
+  await tx.delete(table).where(and(owned(table, ownerId), inArray(table.id, ids)));
+}
+
+export async function purge(ownerId: string, type: EntityType, id: string) {
+  return db.transaction(async (tx) => {
+    const row = await loadRow(tx, ownerId, type, id);
+    if (!row?.deletedAt) throw new UserError(messages.trash.notFound);
+    await hardDelete(tx, ownerId, type, [id]);
+    await logActivity(tx, ownerId, {
+      entityType: type,
+      entityId: id,
+      action: "purged",
+      summary: `${activityLabel(type, row.label)}: ${messages.activity.purged}`,
+    });
+  });
+}
+
+/** Removes everything that has been in Trash longer than TRASH_DAYS. */
+export async function purgeExpired(ownerId: string, now = new Date()) {
+  const cutoff = new Date(now.getTime() - TRASH_DAYS * 86_400_000);
+  await db.transaction(async (tx) => {
+    // Children before parents; FK cascades handle anything attached.
+    for (const type of [
+      "checklist",
+      "update",
+      "link",
+      "note",
+      "task",
+      "project",
+      "client",
+    ] as const) {
+      const table = TABLES[type];
+      const rows = await tx
+        .select({ id: table.id })
+        .from(table)
+        .where(and(owned(table, ownerId), isNotNull(table.deletedAt), lt(table.deletedAt, cutoff)));
+      await hardDelete(
+        tx,
+        ownerId,
+        type,
+        rows.map((r) => r.id),
+      );
+    }
+  });
+}
+
+export type TrashItem = {
+  type: EntityType;
+  id: string;
+  label: string;
+  deletedAt: Date;
+  /** Children that went to Trash with it, by type. */
+  includes: Partial<Record<EntityType, number>>;
+};
+
+/** Top-level Trash entries; children deleted together with a parent are counted under it. */
+export async function listTrash(ownerId: string): Promise<TrashItem[]> {
+  const [clients, projects, tasks, notes, links, updates, checklists] = await Promise.all([
+    db
+      .select({ id: s.clients.id, label: s.clients.name, deletedAt: s.clients.deletedAt })
+      .from(s.clients)
+      .where(and(owned(s.clients, ownerId), isNotNull(s.clients.deletedAt))),
+    db
+      .select({
+        id: s.projects.id,
+        label: s.projects.title,
+        deletedAt: s.projects.deletedAt,
+        p1: s.projects.clientId,
+      })
+      .from(s.projects)
+      .where(and(owned(s.projects, ownerId), isNotNull(s.projects.deletedAt))),
+    db
+      .select({
+        id: s.tasks.id,
+        label: s.tasks.title,
+        deletedAt: s.tasks.deletedAt,
+        p1: s.tasks.projectId,
+      })
+      .from(s.tasks)
+      .where(and(owned(s.tasks, ownerId), isNotNull(s.tasks.deletedAt))),
+    db
+      .select({
+        id: s.clientNotes.id,
+        label: s.clientNotes.body,
+        deletedAt: s.clientNotes.deletedAt,
+        p1: s.clientNotes.clientId,
+      })
+      .from(s.clientNotes)
+      .where(and(owned(s.clientNotes, ownerId), isNotNull(s.clientNotes.deletedAt))),
+    db
+      .select({
+        id: s.attachments.id,
+        label: s.attachments.label,
+        deletedAt: s.attachments.deletedAt,
+        p1: s.attachments.clientId,
+        p2: s.attachments.projectId,
+      })
+      .from(s.attachments)
+      .where(and(owned(s.attachments, ownerId), isNotNull(s.attachments.deletedAt))),
+    db
+      .select({
+        id: s.projectUpdates.id,
+        label: s.projectUpdates.body,
+        deletedAt: s.projectUpdates.deletedAt,
+        p1: s.projectUpdates.projectId,
+      })
+      .from(s.projectUpdates)
+      .where(and(owned(s.projectUpdates, ownerId), isNotNull(s.projectUpdates.deletedAt))),
+    db
+      .select({
+        id: s.checklistItems.id,
+        label: s.checklistItems.text,
+        deletedAt: s.checklistItems.deletedAt,
+        p1: s.checklistItems.projectId,
+        p2: s.checklistItems.taskId,
+      })
+      .from(s.checklistItems)
+      .where(and(owned(s.checklistItems, ownerId), isNotNull(s.checklistItems.deletedAt))),
+  ]);
+
+  type R = {
+    id: string;
+    label: string;
+    deletedAt: Date | null;
+    p1?: string | null;
+    p2?: string | null;
+  };
+  const byType: Record<EntityType, R[]> = {
+    client: clients,
+    project: projects,
+    task: tasks,
+    note: notes,
+    link: links,
+    update: updates,
+    checklist: checklists,
+  };
+  // Where each child's parent lives, in the same order as the p1/p2 columns above.
+  const parentTypes: Record<EntityType, [EntityType?, EntityType?]> = {
+    client: [],
+    project: ["client"],
+    task: ["project"],
+    note: ["client"],
+    link: ["client", "project"],
+    update: ["project"],
+    checklist: ["project", "task"],
+  };
+  const stamp = new Map<string, number>();
+  for (const rows of Object.values(byType)) {
+    for (const r of rows) stamp.set(r.id, r.deletedAt!.getTime());
+  }
+
+  const items = new Map<string, TrashItem>();
+  const topOf = new Map<string, string>(); // child id -> top-level item id
+
+  // Parents come first in this order, so a child's top-level parent is already known.
+  for (const type of [
+    "client",
+    "project",
+    "task",
+    "note",
+    "link",
+    "update",
+    "checklist",
+  ] as const) {
+    for (const r of byType[type]) {
+      const [t1, t2] = parentTypes[type];
+      const parentId = (r.p2 && t2 ? r.p2 : null) ?? (r.p1 && t1 ? r.p1 : null);
+      const sameBatch = parentId !== null && stamp.get(parentId) === r.deletedAt!.getTime();
+      if (sameBatch) {
+        const top = topOf.get(parentId) ?? parentId;
+        topOf.set(r.id, top);
+        const item = items.get(top);
+        if (item) item.includes[type] = (item.includes[type] ?? 0) + 1;
+        continue;
+      }
+      items.set(r.id, { type, id: r.id, label: r.label, deletedAt: r.deletedAt!, includes: {} });
+    }
+  }
+  return [...items.values()].sort((a, b) => b.deletedAt.getTime() - a.deletedAt.getTime());
+}

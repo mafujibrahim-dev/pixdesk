@@ -15,6 +15,13 @@
       "when": 1797506625952,
       "tag": "0001_auth_guard",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797527541107,
+      "tag": "0002_phase1",
+      "breakpoints": true
     }
   ]
 }
