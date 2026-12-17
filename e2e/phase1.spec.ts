@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { hasOwnerLogin, NEEDS_LOGIN, signInAsOwner } from "./helpers";
 
 /*
@@ -27,7 +27,7 @@ test.describe("Phase 1 acceptance", () => {
       const form = page.getByRole("dialog");
       await form.getByLabel("Name", { exact: true }).fill(name);
       await form.getByLabel("Company").fill(company);
-      await form.getByLabel("Country").selectOption("US");
+      await form.getByLabel("Country", { exact: true }).selectOption("US");
       await form.getByLabel("Phone", { exact: true }).fill("+44 20 7946 0958");
       await expect(
         form.getByText(/is a .+ number, but the client is in United States/),
@@ -70,11 +70,20 @@ test.describe("Phase 1 acceptance", () => {
   });
 });
 
+/** Waits for a row: pages stream in slowly, so count() right after goto() can miss it. */
+async function appears(locator: Locator): Promise<boolean> {
+  return locator
+    .first()
+    .waitFor({ timeout: 20_000 })
+    .then(() => true)
+    .catch(() => false);
+}
+
 /** Deletes the test's client and task, then removes them from Trash for good. */
 async function cleanUp(page: Page, { name, taskTitle }: { name: string; taskTitle: string }) {
   await page.goto("/my-day");
   const task = page.getByRole("listitem").filter({ hasText: taskTitle });
-  if (await task.count()) {
+  if (await appears(task)) {
     await task.first().getByRole("button", { name: "More" }).click();
     await page.getByRole("menuitem", { name: "Delete" }).click();
     await page.getByRole("alertdialog").getByRole("button", { name: "Delete" }).click();
@@ -83,7 +92,7 @@ async function cleanUp(page: Page, { name, taskTitle }: { name: string; taskTitl
 
   await page.goto("/clients?view=list");
   const link = page.getByRole("link", { name: new RegExp(name) });
-  if (await link.count()) {
+  if (await appears(link)) {
     await link.first().click();
     await page.getByRole("button", { name: "Delete", exact: true }).first().click();
     await page.getByRole("alertdialog").getByRole("button", { name: "Delete" }).click();
@@ -93,7 +102,7 @@ async function cleanUp(page: Page, { name, taskTitle }: { name: string; taskTitl
   await page.goto("/settings/trash");
   for (const label of [taskTitle, name]) {
     const row = page.getByRole("listitem").filter({ hasText: label });
-    if (!(await row.count())) continue;
+    if (!(await appears(row))) continue;
     await row.first().getByRole("button", { name: "Delete forever" }).click();
     await page.getByRole("alertdialog").getByRole("button", { name: "Delete forever" }).click();
     await expect(row).toHaveCount(0, SLOW);

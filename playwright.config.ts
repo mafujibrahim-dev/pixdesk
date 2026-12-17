@@ -9,11 +9,16 @@ const PORT = 3100;
 export default defineConfig({
   testDir: "./e2e",
   fullyParallel: false,
+  // One at a time: signed-in tests share one account and must not reuse a 2FA code.
+  workers: 1,
   retries: process.env.CI ? 1 : 0,
   reporter: [["list"]],
   use: {
     baseURL: `http://localhost:${PORT}`,
-    trace: "retain-on-failure",
+    // Traces record typed text, including the password, so they stay off.
+    trace: "off",
+    screenshot: "off",
+    video: "off",
   },
   projects: [
     { name: "desktop", use: { ...devices["Desktop Chrome"] } },

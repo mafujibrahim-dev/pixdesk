@@ -20,3 +20,8 @@ e2e/.auth/
 .DS_Store
 *.log
 .vercel
+
+# Playwright output (failure snapshots can contain typed form values)
+test-results/
+playwright-report/
+blob-report/

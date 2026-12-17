@@ -273,6 +273,16 @@ async function hardDelete(tx: Tx, ownerId: string, type: EntityType, ids: string
   }
   const table = TABLES[type];
   await tx.delete(table).where(and(owned(table, ownerId), inArray(table.id, ids)));
+  // Reminders point at entities loosely (no foreign key), so remove them here.
+  await tx
+    .delete(s.notifications)
+    .where(
+      and(
+        owned(s.notifications, ownerId),
+        eq(s.notifications.entityType, type),
+        inArray(s.notifications.entityId, ids),
+      ),
+    );
 }
 
 export async function purge(ownerId: string, type: EntityType, id: string) {
