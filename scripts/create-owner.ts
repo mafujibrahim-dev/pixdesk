@@ -10,6 +10,7 @@
  *
  * 2FA is set up in the browser on first sign-in.
  */
+import { appendFileSync } from "node:fs";
 import { sql as dsql } from "drizzle-orm";
 import { adminClient, connect, findUserId, requireEnv, schema } from "./lib";
 import { askHidden } from "./prompt";
@@ -34,7 +35,13 @@ const PROJECT_STATUSES: { name: string; color: string; isClosed: boolean }[] = [
   { name: "Cancelled", color: "red", isClosed: true },
 ];
 
+/** Records each step in create-owner.log (git-ignored) so a failed run can be diagnosed. Never logs the password. */
+function log(step: string) {
+  appendFileSync("create-owner.log", `${new Date().toISOString()} ${step}\n`, "utf8");
+}
+
 async function main() {
+  log("start");
   const email = requireEnv("ALLOWED_EMAIL").trim().toLowerCase();
   const { sql, db } = connect();
 
@@ -48,9 +55,12 @@ async function main() {
     if (userId) {
       console.log("✓ Owner account already exists");
     } else {
+      log("owner missing, asking for password");
       const password = await askHidden("Choose a password (min 12 characters): ");
+      log(`first entry received (${password.length} characters)`);
       if (password.length < 12) throw new Error("Password must be at least 12 characters.");
       const confirm = await askHidden("Type it again: ");
+      log(`second entry received (${confirm.length} characters)`);
       if (confirm !== password) throw new Error("Passwords do not match.");
 
       const { data, error } = await adminClient().auth.admin.createUser({
@@ -82,6 +92,7 @@ async function main() {
       .select({ count: dsql<number>`count(*)::int` })
       .from(schema.leadSources);
     console.log(`✓ Defaults ready (${count} lead sources, ${PROJECT_STATUSES.length} statuses)`);
+    log("done: owner and defaults ready");
     console.log("\nNext: pnpm dev, sign in, and scan the 2FA QR code.");
   } finally {
     await sql.end();
@@ -89,6 +100,8 @@ async function main() {
 }
 
 main().catch((err: unknown) => {
-  console.error("✗", err instanceof Error ? err.message : err);
+  const msg = err instanceof Error ? err.message : String(err);
+  log(`error: ${msg}`);
+  console.error("✗", msg);
   process.exit(1);
 });
