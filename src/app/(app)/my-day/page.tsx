@@ -22,7 +22,12 @@ function greeting(now: Date) {
   return hour < 12 ? t.greeting.morning : hour < 17 ? t.greeting.afternoon : t.greeting.evening;
 }
 
-export default async function MyDayPage() {
+export default async function MyDayPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ add?: string }>;
+}) {
+  const { add } = await searchParams;
   const owner = await requireOwner();
   const now = new Date();
   const [day, options] = await Promise.all([loadMyDay(owner.id, now), projectOptions(owner.id)]);
@@ -49,7 +54,7 @@ export default async function MyDayPage() {
         </p>
       </header>
 
-      <QuickAdd />
+      <QuickAdd autoFocus={add === "1"} />
 
       {open === 0 && day.followUps.length === 0 ? (
         <div className="flex flex-col items-center rounded-xl border border-dashed px-6 py-10 text-center">

@@ -10,7 +10,7 @@ import { quickAddTaskAction } from "@/server/actions/work";
 const t = messages.myDay;
 
 /** One-line task capture: due today 17:00 (Dhaka) and pinned to My Day. */
-export function QuickAdd() {
+export function QuickAdd({ autoFocus = false }: { autoFocus?: boolean }) {
   const [title, setTitle] = useState("");
   const [pending, start] = useTransition();
   const ref = useRef<HTMLInputElement>(null);
@@ -38,6 +38,7 @@ export function QuickAdd() {
         />
         <Input
           id="quick-add"
+          autoFocus={autoFocus}
           ref={ref}
           value={title}
           maxLength={200}

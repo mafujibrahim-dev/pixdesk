@@ -6,6 +6,7 @@ import { activityLabel, changeSummary } from "@/lib/activity-summary";
 import { fromLocalInput } from "@/lib/format";
 import { messages } from "@/lib/i18n";
 import { formatRule, nextOccurrence, parseRule } from "@/lib/recurrence";
+import { quickDue } from "@/lib/day";
 import { APP_TZ, localDayBounds, todayKey } from "@/lib/time";
 import type { quickTaskInput, taskInput } from "@/lib/validation/project";
 import { db, live, logActivity, schema as s, UserError, type Tx } from "./core";
@@ -271,13 +272,6 @@ export async function setTaskStatus(ownerId: string, id: string, status: Status)
     if (!before) throw new UserError(messages.trash.notFound);
     if (before.status !== status) await applyStatus(tx, ownerId, before, status);
   });
-}
-
-/** Quick-add due time: 17:00 today (Dhaka), or 23:59 once it's past 17:00, so it isn't born overdue. */
-export function quickDue(now = new Date()): Date {
-  const { start } = localDayBounds(now);
-  const five = new Date(start.getTime() + 17 * 3_600_000);
-  return now < five ? five : new Date(start.getTime() + (24 * 60 - 1) * 60_000);
 }
 
 export async function quickAddTask(ownerId: string, v: z.output<typeof quickTaskInput>) {

@@ -1,8 +1,12 @@
-import type { ReactNode } from "react";
+import { Suspense, type ReactNode } from "react";
 import { AppProviders } from "@/components/app-providers";
 import { AppHeader } from "@/components/shell/app-header";
+import { BellFallback } from "@/components/shell/bell-menu";
 import { Brand } from "@/components/shell/brand";
+import { CommandMenu } from "@/components/shell/command-menu";
 import { NavLinks } from "@/components/shell/nav-links";
+import { NotificationBell } from "@/components/shell/notification-bell";
+import { Shortcuts } from "@/components/shell/shortcuts";
 import { requireOwner } from "@/lib/auth/session";
 
 export default async function AppLayout({ children }: { children: ReactNode }) {
@@ -20,10 +24,19 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
           </div>
         </aside>
         <div className="flex min-w-0 flex-1 flex-col">
-          <AppHeader email={owner.email} />
+          <AppHeader
+            email={owner.email}
+            bell={
+              <Suspense fallback={<BellFallback />}>
+                <NotificationBell ownerId={owner.id} />
+              </Suspense>
+            }
+          />
           <main className="flex-1 p-4 sm:p-6">{children}</main>
         </div>
       </div>
+      <CommandMenu />
+      <Shortcuts />
     </AppProviders>
   );
 }

@@ -61,6 +61,8 @@ export async function action<S extends z.ZodType, T>(
   inputSchema: S,
   input: unknown,
   fn: (data: z.infer<S>, ownerId: string) => Promise<T | ActionResult<T>>,
+  /** Read-only actions (search) skip the page refresh. */
+  opts: { revalidate?: boolean } = {},
 ): Promise<ActionResult<T>> {
   const owner = await requireOwner();
   const parsed = inputSchema.safeParse(input);
@@ -74,7 +76,7 @@ export async function action<S extends z.ZodType, T>(
   }
   try {
     const out = await fn(parsed.data, owner.id);
-    revalidatePath("/", "layout");
+    if (opts.revalidate !== false) revalidatePath("/", "layout");
     if (out && typeof out === "object" && "ok" in out) return out as ActionResult<T>;
     return { ok: true, data: out as T };
   } catch (err) {
@@ -82,6 +84,21 @@ export async function action<S extends z.ZodType, T>(
     console.error("[action]", err);
     return { ok: false, error: messages.errors.generic };
   }
+}
+
+/** Makes the next page load re-check reminders (after a task or follow-up changes). */
+export async function notificationsStale(tx: DbOrTx, ownerId: string) {
+  await tx
+    .update(schema.settings)
+    .set({ notificationsSyncedAt: null })
+    .where(eq(schema.settings.ownerId, ownerId));
+}
+
+/** Runs `work`, then marks reminders for re-check. For actions that touch due dates or follow-ups. */
+export async function withReminderCheck<T>(ownerId: string, work: Promise<T>): Promise<T> {
+  const out = await work;
+  await notificationsStale(db, ownerId);
+  return out;
 }
 
 /** An error whose message is safe and useful to show to the user. */

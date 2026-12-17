@@ -5,11 +5,13 @@ import { fromLocalInput } from "@/lib/format";
 import { bulkStageInput, clientInput, moveInput, type ClientInput } from "@/lib/validation/client";
 import { optDateTimeLocal } from "@/lib/validation/common";
 import { bulkSetStage, moveClient, saveClient, setFollowUp } from "../clients";
-import { action } from "../core";
+import { action, withReminderCheck } from "../core";
 import { softDelete } from "../trash";
 
 export async function saveClientAction(input: ClientInput) {
-  return action(clientInput, input, (v, ownerId) => saveClient(ownerId, v));
+  return action(clientInput, input, (v, ownerId) =>
+    withReminderCheck(ownerId, saveClient(ownerId, v)),
+  );
 }
 
 export async function moveClientAction(input: z.input<typeof moveInput>) {
@@ -31,6 +33,6 @@ export async function bulkDeleteClientsAction(input: z.input<typeof bulkIds>) {
 const followUp = z.object({ id: z.uuid(), at: optDateTimeLocal });
 export async function setFollowUpAction(input: z.input<typeof followUp>) {
   return action(followUp, input, ({ id, at }, ownerId) =>
-    setFollowUp(ownerId, id, at ? fromLocalInput(at) : null),
+    withReminderCheck(ownerId, setFollowUp(ownerId, id, at ? fromLocalInput(at) : null)),
   );
 }

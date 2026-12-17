@@ -14,7 +14,7 @@ import {
   type TaskInput,
 } from "@/lib/validation/project";
 import { TASK_STATUSES } from "@/config/stages";
-import { action } from "../core";
+import { action, withReminderCheck } from "../core";
 import { addUpdate, moveProject, saveProject } from "../projects";
 import { addLink, addNote } from "../related";
 import {
@@ -55,16 +55,20 @@ export async function addUpdateAction(input: z.input<typeof updateInput>) {
 }
 
 export async function saveTaskAction(input: TaskInput) {
-  return action(taskInput, input, (v, ownerId) => saveTask(ownerId, v));
+  return action(taskInput, input, (v, ownerId) => withReminderCheck(ownerId, saveTask(ownerId, v)));
 }
 
 export async function quickAddTaskAction(input: z.input<typeof quickTaskInput>) {
-  return action(quickTaskInput, input, (v, ownerId) => quickAddTask(ownerId, v));
+  return action(quickTaskInput, input, (v, ownerId) =>
+    withReminderCheck(ownerId, quickAddTask(ownerId, v)),
+  );
 }
 
 const statusInput = z.object({ id: z.uuid(), status: z.enum(TASK_STATUSES) });
 export async function setTaskStatusAction(input: z.input<typeof statusInput>) {
-  return action(statusInput, input, (v, ownerId) => setTaskStatus(ownerId, v.id, v.status));
+  return action(statusInput, input, (v, ownerId) =>
+    withReminderCheck(ownerId, setTaskStatus(ownerId, v.id, v.status)),
+  );
 }
 
 const pinInput = z.object({ id: z.uuid(), pinned: z.boolean() });

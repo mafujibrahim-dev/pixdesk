@@ -1,7 +1,7 @@
 "use server";
 
 import { z } from "zod";
-import { action } from "../core";
+import { action, withReminderCheck } from "../core";
 import { purge, restore, softDelete } from "../trash";
 
 const ref = z.object({
@@ -15,7 +15,9 @@ export async function trashItem(input: TrashRef) {
 }
 
 export async function restoreItem(input: TrashRef) {
-  return action(ref, input, ({ type, id }, ownerId) => restore(ownerId, type, id));
+  return action(ref, input, ({ type, id }, ownerId) =>
+    withReminderCheck(ownerId, restore(ownerId, type, id)),
+  );
 }
 
 export async function purgeItem(input: TrashRef) {
