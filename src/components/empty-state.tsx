@@ -9,6 +9,7 @@ export function EmptyState({
   body,
   cta,
   href,
+  onClick,
   note,
 }: {
   icon: LucideIcon;
@@ -17,6 +18,8 @@ export function EmptyState({
   cta: string;
   /** Where the CTA goes. Without it the button is a disabled placeholder (section not built yet). */
   href?: string;
+  /** Or an action on this page, e.g. opening a form. */
+  onClick?: () => void;
   note?: string;
 }) {
   return (
@@ -30,12 +33,18 @@ export function EmptyState({
         <Button asChild className="mt-6">
           <Link href={href}>{cta}</Link>
         </Button>
+      ) : onClick ? (
+        <Button className="mt-6" onClick={onClick}>
+          {cta}
+        </Button>
       ) : (
         <Button className="mt-6" disabled title={note}>
           {cta}
         </Button>
       )}
-      {note && !href ? <p className="text-muted-foreground mt-3 text-xs">{note}</p> : null}
+      {note && !href && !onClick ? (
+        <p className="text-muted-foreground mt-3 text-xs">{note}</p>
+      ) : null}
     </div>
   );
 }

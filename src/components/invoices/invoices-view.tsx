@@ -1,6 +1,6 @@
 "use client";
 
-import { FileText, Plus } from "lucide-react";
+import { FileText, Plus, Repeat } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { EmptyState } from "@/components/empty-state";
@@ -203,11 +203,18 @@ function Header() {
   return (
     <div className="flex flex-wrap items-center justify-between gap-3">
       <h1 className="text-2xl font-semibold tracking-tight">{t.title}</h1>
-      <Button asChild>
-        <Link href="/invoices/new">
-          <Plus aria-hidden /> {t.add}
-        </Link>
-      </Button>
+      <div className="flex gap-2">
+        <Button asChild variant="outline">
+          <Link href="/invoices/retainers">
+            <Repeat aria-hidden /> {t.retainersLink}
+          </Link>
+        </Button>
+        <Button asChild>
+          <Link href="/invoices/new">
+            <Plus aria-hidden /> {t.add}
+          </Link>
+        </Button>
+      </div>
     </div>
   );
 }

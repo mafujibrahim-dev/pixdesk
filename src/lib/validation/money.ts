@@ -189,3 +189,43 @@ export const invoiceStatusInput = z.object({
   id: z.uuid(),
   to: z.enum(["sent", "void", "draft"]),
 });
+
+export const retainerInput = z.object({
+  id: z.uuid().optional(),
+  clientId: z.uuid(m.clientRequired),
+  projectId: optUuid,
+  description: reqText(300),
+  amount: reqAmount,
+  currency,
+  dayOfMonth: z.coerce.number().int().min(1, m.dayRange).max(28, m.dayRange),
+  /** First draft invoice date; later ones follow on the day of month. */
+  startOn: z.iso.date(e.date),
+  paymentProfileId: optUuid,
+  active: z.boolean().default(true),
+});
+export type RetainerInput = z.input<typeof retainerInput>;
+
+export const EXPENSE_CATEGORIES = ["tools", "hosting", "ads", "subscriptions", "other"] as const;
+
+export const expenseInput = z
+  .object({
+    id: z.uuid().optional(),
+    description: reqText(300),
+    amount: reqAmount,
+    currency,
+    spentOn: z.iso.date(e.date),
+    category: z.enum(EXPENSE_CATEGORIES),
+    clientId: optUuid,
+    projectId: optUuid,
+    rateToBdt: optRate,
+    rateToReporting: optRate,
+    rateManual: z.boolean().default(false),
+    repeatsMonthly: z.boolean().default(false),
+    note: optText(1000),
+  })
+  .superRefine((v, ctx) => {
+    if (v.spentOn > todayKey()) {
+      ctx.addIssue({ code: "custom", path: ["spentOn"], message: m.noFuture });
+    }
+  });
+export type ExpenseInput = z.input<typeof expenseInput>;

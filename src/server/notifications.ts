@@ -6,7 +6,9 @@ import { localDateKey, todayKey } from "@/lib/time";
 import { db, schema as s } from "./core";
 import { listClients } from "./clients";
 import { followUpsDue, splitMyDay } from "@/lib/day";
+import { runExpenseRepeats } from "./expenses";
 import { overdueInvoices } from "./invoices";
+import { runRetainers, type RetainerDraft } from "./retainers";
 import { myDayTasks } from "./tasks";
 
 const t = messages.notifications;
@@ -28,6 +30,19 @@ export async function syncNotifications(ownerId: string, now = new Date(), force
   if (!force && syncedAt && now.getTime() - syncedAt.getTime() < SYNC_EVERY_MS) return;
 
   const today = todayKey(now);
+  // Retainer drafts and monthly expenses are due on Dhaka days; the same throttle covers them.
+  // A failure here must never break the bell: it's retried on the next sync.
+  let drafts: RetainerDraft[] = [];
+  try {
+    drafts = await runRetainers(ownerId, today);
+  } catch (err) {
+    console.error("retainers failed", err);
+  }
+  try {
+    await runExpenseRepeats(ownerId, today);
+  } catch (err) {
+    console.error("expense repeats failed", err);
+  }
   const [tasks, clients, invoices] = await Promise.all([
     myDayTasks(ownerId, now),
     listClients(ownerId),
@@ -79,6 +94,18 @@ export async function syncNotifications(ownerId: string, now = new Date(), force
     });
   }
 
+  for (const d of drafts) {
+    rows.push({
+      ownerId,
+      type: "retainer_draft",
+      title: fill(t.retainerDraft, { number: d.number, client: d.clientName }),
+      body: t.retainerDraftBody,
+      link: `/invoices/${d.invoiceId}`,
+      entityType: "invoice",
+      entityId: d.invoiceId,
+      dedupeKey: `retainer_draft:${d.invoiceId}`,
+    });
+  }
   for (const inv of invoices) {
     rows.push({
       ownerId,

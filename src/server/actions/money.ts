@@ -4,22 +4,28 @@ import { z } from "zod";
 import { CURRENCIES } from "@/lib/money";
 import {
   businessInput,
+  expenseInput,
   feeProfileInput,
   invoiceInput,
   invoiceStatusInput,
   paymentInput,
   paymentProfileInput,
+  retainerInput,
   toggleInput,
   type BusinessInput,
+  type ExpenseInput,
   type FeeProfileInput,
   type InvoiceInput,
   type PaymentInput,
   type PaymentProfileInput,
+  type RetainerInput,
 } from "@/lib/validation/money";
 import { action } from "../core";
+import { saveExpense } from "../expenses";
 import { ratesFor } from "../fx";
 import { copyInvoice, saveInvoice, setInvoiceStatus } from "../invoices";
 import { savePayment } from "../payments";
+import { saveRetainer, setRetainerActive } from "../retainers";
 import {
   saveBusiness,
   saveFeeProfile,
@@ -75,4 +81,16 @@ const idInput = z.object({ id: z.uuid() });
 
 export async function copyInvoiceAction(input: z.input<typeof idInput>) {
   return action(idInput, input, (v, ownerId) => copyInvoice(ownerId, v.id));
+}
+
+export async function saveRetainerAction(input: RetainerInput) {
+  return action(retainerInput, input, (v, ownerId) => saveRetainer(ownerId, v));
+}
+
+export async function setRetainerActiveAction(input: z.input<typeof toggleInput>) {
+  return action(toggleInput, input, (v, ownerId) => setRetainerActive(ownerId, v.id, v.active));
+}
+
+export async function saveExpenseAction(input: ExpenseInput) {
+  return action(expenseInput, input, (v, ownerId) => saveExpense(ownerId, v));
 }
