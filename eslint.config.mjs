@@ -13,6 +13,7 @@ const config = [
       "drizzle/**",
       "playwright-report/**",
       "test-results/**",
+      "next-env.d.ts",
     ],
   },
   ...compat.extends("next/core-web-vitals", "next/typescript", "prettier"),

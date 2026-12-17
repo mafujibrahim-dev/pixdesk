@@ -9,7 +9,7 @@ export default defineConfig({
     },
   },
   test: {
-    include: ["src/**/*.test.ts"],
+    include: ["src/**/*.test.ts", "scripts/**/*.test.ts"],
     environment: "node",
     // Run under a non-Dhaka system timezone so "today" bugs show up.
     env: { TZ: "America/Los_Angeles" },

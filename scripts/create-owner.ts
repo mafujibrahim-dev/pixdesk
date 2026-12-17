@@ -10,10 +10,9 @@
  *
  * 2FA is set up in the browser on first sign-in.
  */
-import { createInterface } from "node:readline";
-import { Writable } from "node:stream";
 import { sql as dsql } from "drizzle-orm";
 import { adminClient, connect, findUserId, requireEnv, schema } from "./lib";
+import { askHidden } from "./prompt";
 
 const LEAD_SOURCES = [
   "Upwork",
@@ -34,26 +33,6 @@ const PROJECT_STATUSES: { name: string; color: string; isClosed: boolean }[] = [
   { name: "Completed", color: "green", isClosed: true },
   { name: "Cancelled", color: "red", isClosed: true },
 ];
-
-/** Prompts without echoing what is typed. */
-function askHidden(question: string): Promise<string> {
-  let muted = false;
-  const output = new Writable({
-    write(chunk, _enc, cb) {
-      if (!muted) process.stdout.write(chunk);
-      cb();
-    },
-  });
-  const rl = createInterface({ input: process.stdin, output, terminal: true });
-  return new Promise((resolve) => {
-    rl.question(question, (answer) => {
-      rl.close();
-      process.stdout.write("\n");
-      resolve(answer);
-    });
-    muted = true;
-  });
-}
 
 async function main() {
   const email = requireEnv("ALLOWED_EMAIL").trim().toLowerCase();
