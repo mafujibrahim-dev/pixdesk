@@ -24,6 +24,8 @@ RUN addgroup -S app && adduser -S app -G app
 COPY --from=build --chown=app:app /app/.next/standalone ./
 COPY --from=build --chown=app:app /app/.next/static ./.next/static
 COPY --from=build --chown=app:app /app/public ./public
+# Fonts for invoice PDFs (read at runtime from ./assets/fonts).
+COPY --from=build --chown=app:app /app/assets ./assets
 USER app
 EXPOSE 3000
 CMD ["node", "server.js"]

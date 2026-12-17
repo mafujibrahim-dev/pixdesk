@@ -1,5 +1,15 @@
 import "server-only";
-import { Document, Image, Page, StyleSheet, Text, View, renderToBuffer } from "@react-pdf/renderer";
+import path from "node:path";
+import {
+  Document,
+  Font,
+  Image,
+  Page,
+  StyleSheet,
+  Text,
+  View,
+  renderToBuffer,
+} from "@react-pdf/renderer";
 import { formatDate } from "@/lib/format";
 import { formatPercentBp } from "@/lib/fx";
 import { fill, messages } from "@/lib/i18n";
@@ -10,21 +20,37 @@ import type { InvoiceDetail } from "./invoices";
 const t = messages.invoices;
 
 /**
- * The PDF uses the built-in Helvetica, which has $, £ and € but not ৳, so taka amounts print as
- * "BDT 1,000.00". Embedding a font with ৳ would let the symbol show.
+ * Text is in the built-in Helvetica. Helvetica has no ৳ (or Bangla letters), so the PDF falls back
+ * to Noto Sans Bengali (SIL Open Font License, assets/fonts) glyph by glyph for those.
  */
+const FONT_DIR = path.join(process.cwd(), "assets", "fonts");
+Font.register({
+  family: "NotoSansBengali",
+  fonts: [
+    { src: path.join(FONT_DIR, "NotoSansBengali-Regular.ttf"), fontWeight: 400 },
+    { src: path.join(FONT_DIR, "NotoSansBengali-Bold.ttf"), fontWeight: 700 },
+  ],
+});
+// Long Bangla words shouldn't be split with hyphens.
+Font.registerHyphenationCallback((word) => [word]);
+
+const SANS = ["Helvetica", "NotoSansBengali"];
+const BOLD: { fontFamily: string[]; fontWeight: 700 } = {
+  fontFamily: ["Helvetica-Bold", "NotoSansBengali"],
+  fontWeight: 700,
+};
+
 function pdfMoney(minor: bigint | string, currency: Currency) {
-  const text = formatMoney(BigInt(minor), currency);
-  return currency === "BDT" ? `BDT ${text.replace("৳", "")}` : text;
+  return formatMoney(BigInt(minor), currency);
 }
 
 const styles = StyleSheet.create({
-  page: { padding: 48, fontSize: 10, fontFamily: "Helvetica", color: "#111827", lineHeight: 1.4 },
+  page: { padding: 48, fontSize: 10, fontFamily: SANS, color: "#111827", lineHeight: 1.4 },
   row: { flexDirection: "row", justifyContent: "space-between" },
   muted: { color: "#6b7280" },
-  h1: { fontSize: 22, fontFamily: "Helvetica-Bold", lineHeight: 1.1, marginBottom: 6 },
+  h1: { fontSize: 22, ...BOLD, lineHeight: 1.1, marginBottom: 6 },
   label: { fontSize: 8, color: "#6b7280", textTransform: "uppercase", marginBottom: 3 },
-  bold: { fontFamily: "Helvetica-Bold" },
+  bold: BOLD,
   logo: { maxWidth: 140, maxHeight: 56, objectFit: "contain", marginBottom: 8 },
   table: { marginTop: 28, borderTopWidth: 1, borderColor: "#e5e7eb" },
   th: {
@@ -50,7 +76,7 @@ const styles = StyleSheet.create({
     marginTop: 4,
     borderTopWidth: 1,
     borderColor: "#111827",
-    fontFamily: "Helvetica-Bold",
+    ...BOLD,
     fontSize: 12,
   },
   box: { marginTop: 28, padding: 12, backgroundColor: "#f9fafb", borderRadius: 4 },
