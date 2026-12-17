@@ -1,7 +1,7 @@
 /**
  * Fills in the database URLs and allowed email in .env.local.
  *
- *   pnpm env:setup
+ *   pnpm setup:env
  *
  * Asks for:
  *  1. the Transaction pooler connection string, copied as-is from Supabase > Connect
@@ -74,6 +74,6 @@ main().catch((err: unknown) => {
       : err instanceof Error
         ? err.message
         : String(err);
-  console.error(`\n✗ ${msg}\n  Nothing was saved. Run pnpm env:setup to try again.`);
+  console.error(`\n✗ ${msg}\n  Nothing was saved. Run pnpm setup:env to try again.`);
   process.exit(1);
 });
