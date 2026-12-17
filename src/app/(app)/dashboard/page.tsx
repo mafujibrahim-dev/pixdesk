@@ -1,4 +1,12 @@
-import { CalendarCheck, FolderKanban, LayoutDashboard, Trophy, Users } from "lucide-react";
+import {
+  CalendarCheck,
+  FileWarning,
+  FolderKanban,
+  LayoutDashboard,
+  Trophy,
+  Users,
+  Wallet,
+} from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { ActivityFeed } from "@/components/activity-feed";
@@ -10,10 +18,14 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/misc";
 import { STAGE_TONE, stageLabel } from "@/config/stages";
 import { requireOwner } from "@/lib/auth/session";
+import { monthLabel } from "@/lib/date-range";
+import { formatDate } from "@/lib/format";
 import { fill, messages } from "@/lib/i18n";
 import { formatMoney } from "@/lib/money";
 import { cn } from "@/lib/utils";
+import { todayKey } from "@/lib/time";
 import { loadDashboard } from "@/server/dashboard";
+import { dashboardMoney } from "@/server/money-summary";
 import { projectOptions } from "@/server/projects";
 
 const t = messages.dashboard;
@@ -23,7 +35,11 @@ export const metadata: Metadata = { title: t.title };
 export default async function DashboardPage() {
   const owner = await requireOwner();
   const now = new Date();
-  const [d, options] = await Promise.all([loadDashboard(owner.id, now), projectOptions(owner.id)]);
+  const [d, options, money] = await Promise.all([
+    loadDashboard(owner.id, now),
+    projectOptions(owner.id),
+    dashboardMoney(owner.id, todayKey(now)),
+  ]);
 
   if (!d.hasClients) {
     const e = messages.empty.dashboard;
@@ -91,6 +107,49 @@ export default async function DashboardPage() {
         ))}
       </div>
 
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Link
+          href="/invoices?status=open"
+          className="bg-card hover:bg-muted/40 rounded-xl border p-4 transition-colors"
+        >
+          <div className="text-muted-foreground flex items-center justify-between text-sm">
+            {t.outstanding}
+            <FileWarning className="size-4" aria-hidden />
+          </div>
+          <div className="mt-2 text-2xl font-semibold tabular-nums">
+            {money.outstanding.length
+              ? money.outstanding.map((o) => (
+                  <div key={o.currency}>{formatMoney(BigInt(o.minor), o.currency)}</div>
+                ))
+              : t.outstandingNone}
+          </div>
+          {money.outstandingBdtEstimate && money.outstanding.some((o) => o.currency !== "BDT") ? (
+            <div className="text-muted-foreground mt-1 text-xs">
+              {fill(t.estimate, {
+                amount: formatMoney(BigInt(money.outstandingBdtEstimate), "BDT"),
+              })}
+            </div>
+          ) : null}
+        </Link>
+        <Link
+          href={`/payments?month=${money.month}`}
+          className="bg-card hover:bg-muted/40 rounded-xl border p-4 transition-colors"
+        >
+          <div className="text-muted-foreground flex items-center justify-between text-sm">
+            {fill(t.receivedMonth, { month: monthLabel(money.month) })}
+            <Wallet className="size-4" aria-hidden />
+          </div>
+          <div className="mt-2 text-2xl font-semibold tabular-nums">
+            {money.received.count ? formatMoney(BigInt(money.received.grossBdt), "BDT") : "—"}
+          </div>
+          <div className="text-muted-foreground mt-1 text-xs">
+            {money.received.count
+              ? fill(t.receivedNet, { amount: formatMoney(BigInt(money.received.netBdt), "BDT") })
+              : t.receivedNone}
+          </div>
+        </Link>
+      </div>
+
       <div className="grid gap-6 lg:grid-cols-[1fr_360px]">
         <div className="min-w-0 space-y-6">
           <Panel
@@ -106,6 +165,33 @@ export default async function DashboardPage() {
             ) : (
               <p className="text-muted-foreground text-sm">{messages.myDay.nothingOverdue}</p>
             )}
+            {money.overdueInvoices.length ? (
+              <div className="mt-4 space-y-2">
+                <h3 className="text-sm font-medium text-red-700 dark:text-red-300">
+                  {t.overdueInvoices}
+                </h3>
+                <ul className="divide-y rounded-lg border text-sm">
+                  {money.overdueInvoices.map((inv) => (
+                    <li key={inv.id}>
+                      <Link
+                        href={`/invoices/${inv.id}`}
+                        className="hover:bg-muted/40 flex items-center justify-between gap-3 px-3 py-2"
+                      >
+                        <span className="min-w-0 truncate">
+                          <span className="font-medium">{inv.number}</span> · {inv.clientName}
+                        </span>
+                        <span className="shrink-0 text-red-700 tabular-nums dark:text-red-300">
+                          {fill(t.invoiceDue, {
+                            amount: formatMoney(BigInt(inv.due), inv.currency),
+                            date: formatDate(inv.dueDate),
+                          })}
+                        </span>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
             {d.followUps.length ? (
               <div className="mt-4 space-y-2">
                 <h3 className="text-sm font-medium">{t.followUps}</h3>

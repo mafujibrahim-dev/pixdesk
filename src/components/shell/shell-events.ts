@@ -23,4 +23,7 @@ export const QUICK_LINKS = {
   newClient: "/clients?new=1",
   newProject: "/projects?new=1",
   newTask: "/my-day?add=1",
+  logPayment: "/payments?new=1",
+  newInvoice: "/invoices/new",
+  newExpense: "/expenses?new=1",
 } as const;

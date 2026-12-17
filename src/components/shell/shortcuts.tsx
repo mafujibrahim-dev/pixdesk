@@ -18,6 +18,7 @@ const SINGLE: Record<string, string> = {
   c: QUICK_LINKS.newClient,
   p: QUICK_LINKS.newProject,
   t: QUICK_LINKS.newTask,
+  $: QUICK_LINKS.logPayment,
 };
 const GO: Record<string, string> = { d: "/dashboard", m: "/my-day", c: "/clients", p: "/projects" };
 
@@ -27,6 +28,7 @@ const LIST: [string[], string][] = [
   [["C"], t.newClient],
   [["P"], t.newProject],
   [["T"], t.newTask],
+  [["$"], t.logPayment],
   [["G", "D"], t.goDashboard],
   [["G", "M"], t.goMyDay],
   [["G", "C"], t.goClients],
@@ -45,7 +47,8 @@ export function Shortcuts() {
       if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || isTyping(e.target)) return;
       // Leave keys alone while a dialog or menu is open.
       if (document.querySelector("[role=dialog], [role=menu], [role=alertdialog]")) return;
-      const key = e.key.toLowerCase();
+      // "$" is Shift+4 on most layouts; some keyboards report the digit with Shift held.
+      const key = e.shiftKey && e.key === "4" ? "$" : e.key.toLowerCase();
 
       if (Date.now() - pendingG.current < 1200 && GO[key]) {
         pendingG.current = 0;

@@ -1,10 +1,14 @@
 import "server-only";
-import { and, asc, eq, ilike, isNull, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, isNull, or, sql } from "drizzle-orm";
+import { displayStatus } from "@/lib/invoice";
+import { messages } from "@/lib/i18n";
+import { formatMoney, type Currency } from "@/lib/money";
 import { likePattern, prefixPattern, snippet } from "@/lib/search-text";
+import { todayKey } from "@/lib/time";
 import { db, live, schema as s } from "./core";
 
 export type SearchHit = {
-  type: "client" | "project" | "task" | "note";
+  type: "client" | "project" | "task" | "note" | "invoice";
   id: string;
   title: string;
   sub: string | null;
@@ -25,7 +29,7 @@ export async function search(ownerId: string, raw: string): Promise<SearchHit[]>
   const rank = (col: Parameters<typeof ilike>[0]) =>
     sql`case when ${col} ilike ${prefixPattern(q)} then 0 else 1 end`;
 
-  const [clients, projects, tasks, notes] = await Promise.all([
+  const [clients, projects, tasks, notes, invoices] = await Promise.all([
     db
       .select({
         id: s.clients.id,
@@ -82,7 +86,29 @@ export async function search(ownerId: string, raw: string): Promise<SearchHit[]>
       .innerJoin(s.clients, eq(s.clients.id, s.clientNotes.clientId))
       .where(and(live(s.clientNotes, ownerId), ilike(s.clientNotes.body, like)))
       .limit(4),
+    // Invoices by number ("2027-004", "pix-2027") or by client name.
+    db
+      .select({
+        id: s.invoices.id,
+        number: s.invoices.number,
+        status: s.invoices.status,
+        dueDate: s.invoices.dueDate,
+        total: s.invoices.totalMinor,
+        currency: s.invoices.currency,
+        client: s.clients.name,
+      })
+      .from(s.invoices)
+      .innerJoin(s.clients, eq(s.clients.id, s.invoices.clientId))
+      .where(
+        and(
+          live(s.invoices, ownerId),
+          or(ilike(s.invoices.number, like), ilike(s.clients.name, like)),
+        ),
+      )
+      .orderBy(rank(s.invoices.number), desc(s.invoices.issueDate))
+      .limit(PER_TYPE),
   ]);
+  const today = todayKey();
 
   return [
     ...clients.map((c) => ({
@@ -112,6 +138,17 @@ export async function search(ownerId: string, raw: string): Promise<SearchHit[]>
       title: snippet(n.body, q),
       sub: n.client,
       href: `/clients/${n.clientId}`,
+    })),
+    ...invoices.map((inv) => ({
+      type: "invoice" as const,
+      id: inv.id,
+      title: `${inv.number} · ${formatMoney(inv.total, inv.currency as Currency)}`,
+      sub: `${inv.client} · ${
+        messages.invoices.status[
+          displayStatus(inv.status, inv.dueDate, today) as keyof typeof messages.invoices.status
+        ]
+      }`,
+      href: `/invoices/${inv.id}`,
     })),
   ];
 }

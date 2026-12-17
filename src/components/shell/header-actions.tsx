@@ -1,6 +1,16 @@
 "use client";
 
-import { FolderKanban, Keyboard, ListPlus, Plus, Search, UserPlus } from "lucide-react";
+import {
+  FileText,
+  FolderKanban,
+  Keyboard,
+  ListPlus,
+  Plus,
+  Receipt,
+  Search,
+  UserPlus,
+  Wallet,
+} from "lucide-react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import {
@@ -56,6 +66,23 @@ export function QuickAddMenu() {
           <Link href={QUICK_LINKS.newTask}>
             <ListPlus /> {t.newTask}
             <kbd className="text-muted-foreground ml-auto pl-4 font-mono text-xs">T</kbd>
+          </Link>
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem asChild>
+          <Link href={QUICK_LINKS.logPayment}>
+            <Wallet /> {t.logPayment}
+            <kbd className="text-muted-foreground ml-auto pl-4 font-mono text-xs">$</kbd>
+          </Link>
+        </DropdownMenuItem>
+        <DropdownMenuItem asChild>
+          <Link href={QUICK_LINKS.newInvoice}>
+            <FileText /> {t.newInvoice}
+          </Link>
+        </DropdownMenuItem>
+        <DropdownMenuItem asChild>
+          <Link href={QUICK_LINKS.newExpense}>
+            <Receipt /> {t.newExpense}
           </Link>
         </DropdownMenuItem>
         <DropdownMenuSeparator />

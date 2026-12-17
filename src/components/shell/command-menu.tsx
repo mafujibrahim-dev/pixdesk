@@ -4,14 +4,17 @@ import { Command } from "cmdk";
 import {
   CalendarCheck,
   CheckSquare,
+  FileText,
   FolderKanban,
   LayoutDashboard,
   Loader2,
   type LucideIcon,
   NotebookPen,
   Plus,
+  Receipt,
   Search,
   Users,
+  Wallet,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -27,20 +30,27 @@ const ICONS: Record<SearchHit["type"], LucideIcon> = {
   project: FolderKanban,
   task: CheckSquare,
   note: NotebookPen,
+  invoice: FileText,
 };
-const ORDER: SearchHit["type"][] = ["client", "project", "task", "note"];
+const ORDER: SearchHit["type"][] = ["client", "invoice", "project", "task", "note"];
 
 type Shortcut = { label: string; href: string; icon: LucideIcon };
 const ACTIONS: Shortcut[] = [
   { label: messages.header.newClient, href: QUICK_LINKS.newClient, icon: Plus },
   { label: messages.header.newProject, href: QUICK_LINKS.newProject, icon: Plus },
   { label: messages.header.newTask, href: QUICK_LINKS.newTask, icon: Plus },
+  { label: messages.header.logPayment, href: QUICK_LINKS.logPayment, icon: Plus },
+  { label: messages.header.newInvoice, href: QUICK_LINKS.newInvoice, icon: Plus },
+  { label: messages.header.newExpense, href: QUICK_LINKS.newExpense, icon: Plus },
 ];
 const GO: Shortcut[] = [
   { label: messages.nav.dashboard, href: "/dashboard", icon: LayoutDashboard },
   { label: messages.nav.myDay, href: "/my-day", icon: CalendarCheck },
   { label: messages.nav.clients, href: "/clients", icon: Users },
   { label: messages.nav.projects, href: "/projects", icon: FolderKanban },
+  { label: messages.nav.invoices, href: "/invoices", icon: FileText },
+  { label: messages.nav.payments, href: "/payments", icon: Wallet },
+  { label: messages.nav.expenses, href: "/expenses", icon: Receipt },
 ];
 
 /** Ctrl/Cmd+K palette: live search plus quick actions. */

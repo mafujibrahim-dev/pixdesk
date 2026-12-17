@@ -49,3 +49,26 @@ export function displayStatus(status: string, dueDate: string, today: string): s
 /** Tabs on the invoice list. */
 export const INVOICE_FILTERS = ["all", "open", "overdue", "draft", "paid", "void"] as const;
 export type InvoiceFilter = (typeof INVOICE_FILTERS)[number];
+
+/** What's still owed on sent and part-paid invoices, per currency, plus how many are overdue. */
+export function receivables(
+  rows: { status: string; dueDate: string; currency: string; total: string; paid: string }[],
+  today: string,
+): { byCurrency: { currency: string; minor: bigint }[]; overdue: number; open: number } {
+  const map = new Map<string, bigint>();
+  let overdue = 0;
+  let open = 0;
+  for (const r of rows) {
+    if (r.status !== "sent" && r.status !== "partially_paid") continue;
+    const due = BigInt(r.total) - BigInt(r.paid);
+    if (due <= 0n) continue;
+    open++;
+    map.set(r.currency, (map.get(r.currency) ?? 0n) + due);
+    if (isOverdue(r.status, r.dueDate, today)) overdue++;
+  }
+  return {
+    byCurrency: [...map].map(([currency, minor]) => ({ currency, minor })),
+    overdue,
+    open,
+  };
+}

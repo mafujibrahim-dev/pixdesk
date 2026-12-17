@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/misc";
 import { formatDate } from "@/lib/format";
 import { fill, messages } from "@/lib/i18n";
-import { displayStatus, INVOICE_FILTERS, type InvoiceFilter } from "@/lib/invoice";
+import { displayStatus, receivables, INVOICE_FILTERS, type InvoiceFilter } from "@/lib/invoice";
 import { formatMoney, type Currency } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import type { InvoiceRow } from "@/server/invoices";
@@ -70,14 +70,7 @@ export function InvoicesView({
   }
 
   // Outstanding per currency: what's still to pay on sent and part-paid invoices.
-  const outstanding = new Map<Currency, bigint>();
-  let overdue = 0;
-  for (const r of invoices) {
-    if (r.status !== "sent" && r.status !== "partially_paid") continue;
-    const due = BigInt(r.total) - BigInt(r.paid);
-    if (due > 0n) outstanding.set(r.currency, (outstanding.get(r.currency) ?? 0n) + due);
-    if (displayStatus(r.status, r.dueDate, today) === "overdue") overdue++;
-  }
+  const { byCurrency: outstanding, overdue } = receivables(invoices, today);
   const rows = invoices.filter((r) => matches(r, filter, today));
 
   return (
@@ -88,8 +81,10 @@ export function InvoicesView({
         <div className="rounded-xl border p-4">
           <p className="text-muted-foreground text-sm">{t.outstanding}</p>
           <div className="mt-1 text-xl font-semibold tabular-nums">
-            {outstanding.size
-              ? [...outstanding].map(([c, minor]) => <div key={c}>{formatMoney(minor, c)}</div>)
+            {outstanding.length
+              ? outstanding.map((o) => (
+                  <div key={o.currency}>{formatMoney(o.minor, o.currency as Currency)}</div>
+                ))
               : t.outstandingNone}
           </div>
         </div>

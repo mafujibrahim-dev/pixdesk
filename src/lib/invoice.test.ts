@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { todayKey } from "./time";
 import {
   displayStatus,
+  receivables,
   formatQty,
   invoiceNumber,
   invoiceTotals,
@@ -75,5 +76,34 @@ describe("overdue", () => {
     expect(isOverdue("sent", "2026-12-17", today)).toBe(true);
     // 17:59 UTC is still the 17th in Dhaka: not overdue yet.
     expect(isOverdue("sent", "2026-12-17", todayKey(new Date("2026-12-17T17:59:00Z")))).toBe(false);
+  });
+});
+
+describe("receivables", () => {
+  const row = (status: string, dueDate: string, currency: string, total: string, paid = "0") => ({
+    status,
+    dueDate,
+    currency,
+    total,
+    paid,
+  });
+  it("adds what's left on open invoices per currency and counts overdue ones", () => {
+    const r = receivables(
+      [
+        row("sent", "2026-12-01", "USD", "50000"), // overdue
+        row("partially_paid", "2027-01-01", "USD", "90000", "40000"),
+        row("sent", "2027-01-01", "BDT", "3000000"),
+        row("draft", "2026-01-01", "USD", "99999"), // drafts are not owed yet
+        row("paid", "2026-01-01", "USD", "10000", "10000"),
+        row("void", "2026-01-01", "GBP", "10000"),
+      ],
+      "2026-12-18",
+    );
+    expect(r.byCurrency).toEqual([
+      { currency: "USD", minor: 100000n },
+      { currency: "BDT", minor: 3000000n },
+    ]);
+    expect(r.overdue).toBe(1);
+    expect(r.open).toBe(3);
   });
 });
