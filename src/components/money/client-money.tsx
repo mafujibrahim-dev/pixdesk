@@ -18,9 +18,11 @@ export function ClientMoney({ clientId, money: m }: { clientId: string; money: M
   const profitNegative = BigInt(m.profitBdt) < 0n;
 
   return (
-    <section className="space-y-3">
+    <section className="space-y-3" aria-labelledby="client-money-title">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="font-semibold">{t.title}</h2>
+        <h2 id="client-money-title" className="font-semibold">
+          {t.title}
+        </h2>
         <div className="flex flex-wrap gap-2">
           <Button asChild size="sm" variant="outline">
             <Link href={`/payments?new=1&client=${clientId}`}>

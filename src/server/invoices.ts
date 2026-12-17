@@ -291,6 +291,21 @@ async function nextNumber(tx: Tx, ownerId: string, year: number) {
   return invoiceNumber(settings?.prefix ?? "PIX", year, row.last);
 }
 
+/**
+ * Demo invoices (from a demo retainer) are numbered DEMO-YYYY-NNN and never touch the real
+ * counter, so removing demo data leaves no gap in your real numbering.
+ */
+async function nextDemoNumber(tx: Tx, ownerId: string, year: number) {
+  const [last] = await tx
+    .select({ number: i.number })
+    .from(i)
+    .where(and(eq(i.ownerId, ownerId), sql`${i.number} like ${`DEMO-${year}-%`}`))
+    .orderBy(desc(sql`length(${i.number})`), desc(i.number))
+    .limit(1);
+  const n = last ? Number(last.number.split("-").pop()) || 0 : 0;
+  return invoiceNumber("DEMO", year, n + 1);
+}
+
 async function checkRefs(tx: Tx, ownerId: string, v: z.output<typeof invoiceInput>) {
   const [client] = await tx
     .select({ id: s.clients.id })
@@ -379,7 +394,10 @@ export async function saveInvoice(
     await checkRefs(tx, ownerId, v);
     let id = v.id;
     if (!id) {
-      const number = await nextNumber(tx, ownerId, Number(v.issueDate.slice(0, 4)));
+      const year = Number(v.issueDate.slice(0, 4));
+      const number = opts.isDemo
+        ? await nextDemoNumber(tx, ownerId, year)
+        : await nextNumber(tx, ownerId, year);
       const [row] = await tx
         .insert(i)
         .values({

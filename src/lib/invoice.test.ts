@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { todayKey } from "./time";
 import {
   displayStatus,
+  highestSeq,
   receivables,
   formatQty,
   invoiceNumber,
@@ -105,5 +106,14 @@ describe("receivables", () => {
     ]);
     expect(r.overdue).toBe(1);
     expect(r.open).toBe(3);
+  });
+});
+
+describe("releasing invoice numbers", () => {
+  it("finds the highest number still in use for a prefix and year", () => {
+    const nums = ["PIX-2026-001", "PIX-2026-003", "PIX-2027-001", "DEMO-2026-009", "PIX-2026-1000"];
+    expect(highestSeq(nums, "PIX", 2026)).toBe(1000);
+    expect(highestSeq(nums.slice(0, 3), "PIX", 2026)).toBe(3);
+    expect(highestSeq(nums, "PIX", 2025)).toBe(0);
   });
 });

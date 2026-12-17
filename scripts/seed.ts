@@ -11,6 +11,7 @@
 import { and, eq, sql as dsql } from "drizzle-orm";
 import { localDateKey, localDayBounds } from "../src/lib/time";
 import { markCreatedInThisTransactionAsDemo, removeDemoData } from "./demo";
+import { seedMoney } from "./demo-money";
 import { connect, findUserId, requireEnv, schema } from "./lib";
 
 const s = schema;
@@ -176,12 +177,17 @@ const CLIENTS: SeedClient[] = [
 async function main() {
   const email = requireEnv("ALLOWED_EMAIL");
   const reset = process.argv.includes("--reset");
+  const moneyOnly = process.argv.includes("--money");
 
   const ownerId = await findUserId(email);
   if (!ownerId) throw new Error("Owner account not found. Run `pnpm owner:create` first.");
 
   const { sql, db } = connect();
   try {
+    if (moneyOnly) {
+      await addMoneyToExistingDemo(db, ownerId);
+      return;
+    }
     const [{ count } = { count: 0 }] = await db
       .select({ count: dsql<number>`count(*)::int` })
       .from(s.clients)
@@ -558,6 +564,12 @@ async function main() {
 
       await markCreatedInThisTransactionAsDemo(tx, ownerId);
 
+      /* Money: payments, invoices, a retainer and expenses (all is_demo). */
+      const money = await seedMoney({ tx, ownerId, day, cid, pid });
+      console.log(
+        `✓ Seeded ${money.payments} payments, ${money.invoices} invoices, ${money.retainers} retainer and expenses`,
+      );
+
       const [check] = await tx
         .select({ n: dsql<number>`count(*)::int` })
         .from(s.tasks)
@@ -569,6 +581,46 @@ async function main() {
   } finally {
     await sql.end();
   }
+}
+
+/**
+ * `pnpm db:seed --money`: adds demo money to the demo clients that already exist, deleting
+ * nothing. For accounts seeded before Phase 2.
+ */
+async function addMoneyToExistingDemo(db: ReturnType<typeof connect>["db"], ownerId: string) {
+  await db.transaction(async (tx) => {
+    const [existing] = await tx
+      .select({ n: dsql<number>`count(*)::int` })
+      .from(s.payments)
+      .where(and(eq(s.payments.ownerId, ownerId), eq(s.payments.isDemo, true)));
+    if (existing?.n) throw new Error("Demo money already exists. Use `pnpm db:unseed` first.");
+    const clients = await tx
+      .select({ id: s.clients.id, email: s.clients.email })
+      .from(s.clients)
+      .where(and(eq(s.clients.ownerId, ownerId), eq(s.clients.isDemo, true)));
+    const projects = await tx
+      .select({ id: s.projects.id, title: s.projects.title })
+      .from(s.projects)
+      .where(and(eq(s.projects.ownerId, ownerId), eq(s.projects.isDemo, true)));
+    const cid = (key: string) => {
+      const email = CLIENTS.find((c) => c.key === key)?.email;
+      const id = clients.find((c) => c.email === email)?.id;
+      if (!id) throw new Error(`Demo client "${key}" not found. Run \`pnpm db:seed\` first.`);
+      return id;
+    };
+    const pid = (title: string) => {
+      const id = projects.find((p) => p.title === title)?.id;
+      if (!id) throw new Error(`Demo project "${title}" not found.`);
+      return id;
+    };
+    const { start } = localDayBounds(new Date());
+    const day = (days: number) =>
+      localDateKey(new Date(start.getTime() + days * 86_400_000 + 12 * 3_600_000));
+    const money = await seedMoney({ tx, ownerId, day, cid, pid });
+    console.log(
+      `✓ Added ${money.payments} demo payments, ${money.invoices} invoices, ${money.retainers} retainer and expenses`,
+    );
+  });
 }
 
 main().catch((err: unknown) => {

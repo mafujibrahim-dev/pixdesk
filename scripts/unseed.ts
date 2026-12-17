@@ -13,7 +13,7 @@ async function main() {
   try {
     const removed = await db.transaction((tx) => removeDemoData(tx, ownerId));
     console.log(
-      `✓ Removed demo data: ${removed.clients} clients, ${removed.projects} projects, ${removed.tasks} tasks`,
+      `✓ Removed demo data: ${removed.clients} clients, ${removed.projects} projects, ${removed.tasks} tasks, ${removed.payments} payments`,
     );
   } finally {
     await sql.end();

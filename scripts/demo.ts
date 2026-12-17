@@ -7,6 +7,7 @@ import { and, eq, inArray, or, sql as dsql } from "drizzle-orm";
 import type { PgTransaction } from "drizzle-orm/pg-core";
 import type { connect } from "./lib";
 import { schema as s } from "./lib";
+import { removeDemoMoney } from "./demo-money";
 
 type Db = ReturnType<typeof connect>["db"];
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0] | PgTransaction<never, never, never>;
@@ -59,8 +60,46 @@ export async function removeDemoData(tx: Tx, ownerId: string) {
       ),
   );
 
+  // Real money on a demo client (e.g. an invoice you made for a demo client while trying the app)
+  // would be deleted with that client. Refuse rather than lose it silently.
+  if (clientIds.length) {
+    const realInvoices = await tx
+      .select({ number: s.invoices.number })
+      .from(s.invoices)
+      .where(and(inArray(s.invoices.clientId, clientIds), eq(s.invoices.isDemo, false)));
+    const realPayments = await tx
+      .select({ id: s.payments.id })
+      .from(s.payments)
+      .where(and(inArray(s.payments.clientId, clientIds), eq(s.payments.isDemo, false)));
+    if (realInvoices.length || realPayments.length) {
+      throw new Error(
+        `Real data is attached to demo clients (${[
+          realInvoices.length ? `invoices ${realInvoices.map((r) => r.number).join(", ")}` : "",
+          realPayments.length ? `${realPayments.length} payments` : "",
+        ]
+          .filter(Boolean)
+          .join(
+            ", ",
+          )}). Removing demo clients would delete them too. Delete or move them first, then run this again.`,
+      );
+    }
+  }
+
+  // Money first: demo payments and invoices can hang off real clients too.
+  const money = await removeDemoMoney(tx as never, ownerId);
+  if (money.ids.length) {
+    await tx
+      .delete(s.activityLog)
+      .where(and(eq(s.activityLog.ownerId, ownerId), inArray(s.activityLog.entityId, money.ids)));
+    await tx
+      .delete(s.notifications)
+      .where(
+        and(eq(s.notifications.ownerId, ownerId), inArray(s.notifications.entityId, money.ids)),
+      );
+  }
+
   const all = [...clientIds, ...projectIds, ...taskIds];
-  if (all.length === 0) return { clients: 0, projects: 0, tasks: 0 };
+  if (all.length === 0) return { clients: 0, projects: 0, tasks: 0, payments: money.payments };
 
   // Child rows' own ids also appear in the activity log.
   const childIds = [
@@ -89,5 +128,10 @@ export async function removeDemoData(tx: Tx, ownerId: string) {
     await tx.delete(s.attachments).where(inArray(s.attachments.clientId, clientIds));
     await tx.delete(s.clients).where(inArray(s.clients.id, clientIds));
   }
-  return { clients: clientIds.length, projects: projectIds.length, tasks: taskIds.length };
+  return {
+    clients: clientIds.length,
+    projects: projectIds.length,
+    tasks: taskIds.length,
+    payments: money.payments,
+  };
 }

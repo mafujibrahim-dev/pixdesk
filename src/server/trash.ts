@@ -1,7 +1,8 @@
 import "server-only";
-import { and, eq, inArray, isNotNull, isNull, lt, or } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
 import { fill, messages } from "@/lib/i18n";
+import { highestSeq } from "@/lib/invoice";
 import { activityLabel } from "@/lib/activity-summary";
 import { formatMoney, type Currency } from "@/lib/money";
 import { db, logActivity, owned, schema as s, UserError, type EntityType, type Tx } from "./core";
@@ -361,8 +362,22 @@ async function hardDelete(tx: Tx, ownerId: string, type: EntityType, ids: string
       .delete(s.projects)
       .where(and(owned(s.projects, ownerId), inArray(s.projects.clientId, ids)));
   }
+  // Years whose invoices are going for good, to give back their trailing numbers after.
+  const years =
+    type === "invoice" || type === "client"
+      ? await tx
+          .selectDistinct({ year: sql<number>`extract(year from ${s.invoices.issueDate})::int` })
+          .from(s.invoices)
+          .where(
+            and(
+              owned(s.invoices, ownerId),
+              inArray(type === "invoice" ? s.invoices.id : s.invoices.clientId, ids),
+            ),
+          )
+      : [];
   const table = TABLES[type];
   await tx.delete(table).where(and(owned(table, ownerId), inArray(table.id, ids)));
+  for (const { year } of years) await releaseInvoiceNumbers(tx, ownerId, year);
   // Reminders point at entities loosely (no foreign key), so remove them here.
   await tx
     .delete(s.notifications)
@@ -371,6 +386,40 @@ async function hardDelete(tx: Tx, ownerId: string, type: EntityType, ids: string
         owned(s.notifications, ownerId),
         eq(s.notifications.entityType, type),
         inArray(s.notifications.entityId, ids),
+      ),
+    );
+}
+
+/**
+ * After invoices are deleted for good, the year's counter falls back to the highest number still
+ * in use (Trash included), so deleting the newest invoice frees its number. It never goes up, and
+ * numbers in the middle are never reused.
+ */
+async function releaseInvoiceNumbers(tx: Tx, ownerId: string, year: number) {
+  const [settings] = await tx
+    .select({ prefix: s.settings.invoicePrefix })
+    .from(s.settings)
+    .where(eq(s.settings.ownerId, ownerId));
+  const prefix = settings?.prefix ?? "PIX";
+  const left = await tx
+    .select({ number: s.invoices.number })
+    .from(s.invoices)
+    .where(
+      and(owned(s.invoices, ownerId), sql`${s.invoices.number} like ${`${prefix}-${year}-%`}`),
+    );
+  const highest = highestSeq(
+    left.map((r) => r.number),
+    prefix,
+    year,
+  );
+  await tx
+    .update(s.invoiceCounters)
+    .set({ last: highest })
+    .where(
+      and(
+        owned(s.invoiceCounters, ownerId),
+        eq(s.invoiceCounters.year, year),
+        sql`${s.invoiceCounters.last} > ${highest}`,
       ),
     );
 }

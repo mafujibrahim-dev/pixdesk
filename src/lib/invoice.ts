@@ -72,3 +72,15 @@ export function receivables(
     open,
   };
 }
+
+/** Highest sequence number in use for `prefix` and `year` (PIX-2027-004 → 4), or 0. */
+export function highestSeq(numbers: string[], prefix: string, year: number): number {
+  const head = `${prefix}-${year}-`;
+  let max = 0;
+  for (const n of numbers) {
+    if (!n.startsWith(head)) continue;
+    const seq = Number(n.slice(head.length));
+    if (Number.isInteger(seq) && seq > max) max = seq;
+  }
+  return max;
+}

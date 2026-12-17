@@ -46,7 +46,11 @@ show a plan and wait for "go" before each phase.
 - `src/middleware.ts` routes every request by access state (see `src/lib/auth/access.ts`)
 - `src/db/schema.ts` all tables; `drizzle/` migrations (`0001_auth_guard.sql` is hand-written)
 - `src/lib/` time, money, allowlist, rate limit, env, i18n, phone/countries, duplicates, recurrence,
-  `day.ts` (My Day/pipeline/reminder rules), `search-text.ts`; pure, unit-tested. `messages/en.ts` all UI text
+  `day.ts` (My Day/pipeline/reminder rules), `search-text.ts`, `fx.ts` (rates, fees, settle),
+  `invoice.ts`, `recurring.ts` (monthly runs), `analytics.ts`; pure, unit-tested. `messages/en.ts` all UI text
+- Invoice PDFs: `src/server/invoice-pdf.tsx` (@react-pdf, in `serverExternalPackages`). Fonts in
+  `assets/fonts` (Noto Sans Bengali for ৳; the Dockerfile copies `assets/`). Bangla conjuncts render
+  imperfectly in react-pdf: keep invoice text English.
 - `src/server/` server-only data layer: `core.ts` (`action()` wrapper, `live()/owned()` owner scoping,
   `logActivity`, `UserError`), one module per area, `actions/*` are the "use server" entry points
 - `src/components/` UI by area (`clients/`, `projects/`, `tasks/`, `my-day/`, `shell/`, `ui/`)
@@ -62,6 +66,18 @@ show a plan and wait for "go" before each phase.
 - **Activity log:** `summary` in "Entity: Before → After" form.
 - **Server actions** go through `action()` in `src/server/core.ts`: it already calls `revalidatePath`,
   so clients must not call `router.refresh()` after one (it only adds a slow round trip).
+- **`?new=1` handlers** strip the param with `window.history.replaceState`, never `router.replace`:
+  right after a cross-page navigation `router.replace` stalls Next's router queue and later server
+  actions never run (e2e `phase2.spec.ts` covers this).
+- **Server pages must not import runtime values from a `"use client"` module** (they get a client
+  reference, not the value). Shared constants live in `src/lib`.
+- **Money:** every payment/invoice/expense stores its own rate and converted amounts; analytics and
+  totals sum those stored columns, never today's rate. Fee profiles are DB rows (Settings → Money).
+  Invoice numbers come from `invoice_counters` (row locked by the upsert); demo invoices use
+  `DEMO-YYYY-NNN` and never touch it. Purging invoices lowers the counter to the highest number
+  still in use (only trailing numbers come back).
+- **Retainers and repeating expenses** run in the page-load sync (`notifications.ts`), claiming each
+  row by compare-and-set on `next_on` before creating anything.
 - **Raw `sql` templates:** never pass a JS `Date` (postgres-js rejects it); use Drizzle operators
   (`lt`, `gte`, …) or `.toISOString()`. Compare timestamps in SQL, not via JS Dates (µs vs ms).
 - **Demo data** has `is_demo = true`; `db:unseed` removes only that.
@@ -97,3 +113,9 @@ show a plan and wait for "go" before each phase.
   follow-up changes) inside a Suspense'd bell; no cron route until Phase 4 adds a scheduler.
   E2E signs in with its own TOTP factor named "e2e" (the 2FA page shows a picker when >1 factor).
   Dev latency to eu-west-1 is ~2–4 s per action from Bangladesh; production should sit near the DB.
+- 2026-12-18 Phase 2 built (2a–2f): FX (fawazahmed0 API, cached per day, manual override), fee and
+  payment profiles, payments, invoices + PDF, retainers, expenses, client/dashboard money, Analytics
+  (recharts, validated dataviz palette in `globals.css` `.viz`). Payment currency must match a linked
+  invoice. No invoice email (download + Mark sent). The owner made a real invoice for demo client
+  Hannah Lopez while testing, so `db:unseed` now refuses when real money hangs off demo clients;
+  demo money for existing seeds via `db:seed --money`.
