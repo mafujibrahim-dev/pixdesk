@@ -29,5 +29,6 @@ export default defineConfig({
     url: `http://localhost:${PORT}/login`,
     reuseExistingServer: !process.env.CI,
     timeout: 120_000,
+    env: { NEXT_DIST_DIR: ".next-e2e" },
   },
 });
