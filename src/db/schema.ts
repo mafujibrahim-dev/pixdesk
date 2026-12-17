@@ -8,6 +8,7 @@ import {
   index,
   integer,
   jsonb,
+  numeric,
   pgEnum,
   pgPolicy,
   pgTable,
@@ -54,6 +55,8 @@ const ownerPolicy = (table: string) =>
 /** Money columns: integer minor units + ISO currency. */
 const minor = (name: string) => bigint(name, { mode: "bigint" });
 const currency = (name: string) => char(name, { length: 3 });
+/** Exchange rates: exact decimals (never floats), read as strings. */
+const rate = (name: string) => numeric(name, { precision: 20, scale: 10 });
 
 /* ------------------------------------------------------------------ */
 /* Enums                                                               */
@@ -75,6 +78,21 @@ export const paymentStatus = pgEnum("payment_status", [
 ]);
 export const taskPriority = pgEnum("task_priority", ["low", "medium", "high", "urgent"]);
 export const taskStatus = pgEnum("task_status", ["todo", "doing", "done"]);
+export const feeKind = pgEnum("fee_kind", ["platform", "withdrawal"]);
+export const invoiceStatus = pgEnum("invoice_status", [
+  "draft",
+  "sent",
+  "partially_paid",
+  "paid",
+  "void",
+]);
+export const expenseCategory = pgEnum("expense_category", [
+  "tools",
+  "hosting",
+  "ads",
+  "subscriptions",
+  "other",
+]);
 export const projectUpdateType = pgEnum("project_update_type", [
   "update",
   "client_feedback",
@@ -102,6 +120,13 @@ export const settings = pgTable(
     businessWebsite: text("business_website").default("https://pixgads.com"),
     /** Last time due/overdue notifications were generated; throttles the check. */
     notificationsSyncedAt: timestamp("notifications_synced_at", { withTimezone: true }),
+    /** Invoice branding (Phase 2). Empty fields are left off the PDF. */
+    businessAddress: text("business_address"),
+    logoUrl: text("logo_url"),
+    taxId: text("tax_id"),
+    invoiceDueDays: smallint("invoice_due_days").notNull().default(14),
+    invoiceFooter: text("invoice_footer"),
+    defaultPaymentProfileId: uuid("default_payment_profile_id"),
   },
   (t) => [uniqueIndex("settings_owner_unique").on(t.ownerId), ownerPolicy("settings")],
 ).enableRLS();
@@ -170,6 +195,9 @@ export const clients = pgTable(
       .default(sql`'{}'::text[]`),
     /** Card order inside a pipeline column. */
     sortOrder: integer("sort_order").notNull().default(0),
+    /** When the client last moved to Won / Lost (for "average time to close"). */
+    wonAt: timestamp("won_at", { withTimezone: true }),
+    lostAt: timestamp("lost_at", { withTimezone: true }),
     /** Fake data from `pnpm db:seed`; removed by `pnpm db:unseed`. */
     isDemo: boolean("is_demo").notNull().default(false),
   },
@@ -359,5 +387,258 @@ export const activityLog = pgTable(
     index("activity_log_entity_idx").on(t.entityType, t.entityId, t.createdAt),
     index("activity_log_owner_recent_idx").on(t.ownerId, t.createdAt),
     ownerPolicy("activity_log"),
+  ],
+).enableRLS();
+
+/* ------------------------------------------------------------------ */
+/* Money (Phase 2)                                                     */
+/* ------------------------------------------------------------------ */
+
+/** Daily exchange-rate cache: units of `quote` per 1 `base` on `day`. */
+export const fxRates = pgTable(
+  "fx_rates",
+  {
+    ...baseColumns(),
+    day: date("day").notNull(),
+    base: currency("base").notNull(),
+    quote: currency("quote").notNull(),
+    rate: rate("rate").notNull(),
+    source: text("source").notNull(),
+  },
+  (t) => [
+    uniqueIndex("fx_rates_unique").on(t.ownerId, t.day, t.base, t.quote),
+    check("fx_rates_positive", sql`${t.rate} > 0`),
+    ownerPolicy("fx_rates"),
+  ],
+).enableRLS();
+
+/** Upwork 10%, Payoneer 2%…: editable, because platforms change fees. */
+export const feeProfiles = pgTable(
+  "fee_profiles",
+  {
+    ...baseColumns(),
+    name: text("name").notNull(),
+    kind: feeKind("kind").notNull(),
+    /** Basis points: 10% = 1000, 0.5% = 50. */
+    percentBp: integer("percent_bp").notNull().default(0),
+    /** Fixed part, in the payment's currency. */
+    fixedMinor: minor("fixed_minor")
+      .notNull()
+      .default(sql`0`),
+    sortOrder: integer("sort_order").notNull().default(0),
+    active: boolean("active").notNull().default(true),
+  },
+  (t) => [
+    uniqueIndex("fee_profiles_owner_name_unique").on(t.ownerId, t.kind, sql`lower(${t.name})`),
+    check("fee_profiles_percent_range", sql`${t.percentBp} BETWEEN 0 AND 10000`),
+    check("fee_profiles_fixed_nonnegative", sql`${t.fixedMinor} >= 0`),
+    ownerPolicy("fee_profiles"),
+  ],
+).enableRLS();
+
+/** Payment instructions printed on invoices: "Payoneer (USD)", "Wise (GBP)", "Bank (BDT)". */
+export const paymentProfiles = pgTable(
+  "payment_profiles",
+  {
+    ...baseColumns(),
+    name: text("name").notNull(),
+    instructions: text("instructions").notNull(),
+    sortOrder: integer("sort_order").notNull().default(0),
+    active: boolean("active").notNull().default(true),
+  },
+  () => [ownerPolicy("payment_profiles")],
+).enableRLS();
+
+export const retainers = pgTable(
+  "retainers",
+  {
+    ...baseColumns(),
+    clientId: uuid("client_id")
+      .notNull()
+      .references(() => clients.id, { onDelete: "cascade" }),
+    projectId: uuid("project_id").references(() => projects.id, { onDelete: "set null" }),
+    description: text("description").notNull(),
+    amountMinor: minor("amount_minor").notNull(),
+    currency: currency("currency").notNull(),
+    /** 1–28 so every month has the day. */
+    dayOfMonth: smallint("day_of_month").notNull(),
+    /** Next date a draft invoice is due to be created (Dhaka date). */
+    nextOn: date("next_on").notNull(),
+    active: boolean("active").notNull().default(true),
+    paymentProfileId: uuid("payment_profile_id").references(() => paymentProfiles.id, {
+      onDelete: "set null",
+    }),
+    isDemo: boolean("is_demo").notNull().default(false),
+  },
+  (t) => [
+    index("retainers_owner_next_idx").on(t.ownerId, t.nextOn),
+    check("retainers_day_range", sql`${t.dayOfMonth} BETWEEN 1 AND 28`),
+    check("retainers_amount_positive", sql`${t.amountMinor} > 0`),
+    ownerPolicy("retainers"),
+  ],
+).enableRLS();
+
+/** Next invoice number per year: PIX-2027-001. One row per (owner, year), locked while numbering. */
+export const invoiceCounters = pgTable(
+  "invoice_counters",
+  {
+    ...baseColumns(),
+    year: smallint("year").notNull(),
+    last: integer("last").notNull().default(0),
+  },
+  (t) => [
+    uniqueIndex("invoice_counters_unique").on(t.ownerId, t.year),
+    ownerPolicy("invoice_counters"),
+  ],
+).enableRLS();
+
+export const invoices = pgTable(
+  "invoices",
+  {
+    ...baseColumns(),
+    /** PIX-2027-001; drafts get their number when created, so the PDF never changes later. */
+    number: text("number").notNull(),
+    clientId: uuid("client_id")
+      .notNull()
+      .references(() => clients.id, { onDelete: "cascade" }),
+    retainerId: uuid("retainer_id").references(() => retainers.id, { onDelete: "set null" }),
+    currency: currency("currency").notNull(),
+    /** Stored status. "Overdue" is worked out from due_date, never stored. */
+    status: invoiceStatus("status").notNull().default("draft"),
+    issueDate: date("issue_date").notNull(),
+    dueDate: date("due_date").notNull(),
+    taxLabel: text("tax_label"),
+    taxBp: integer("tax_bp").notNull().default(0),
+    subtotalMinor: minor("subtotal_minor").notNull(),
+    taxMinor: minor("tax_minor").notNull(),
+    totalMinor: minor("total_minor").notNull(),
+    /** FX snapshot on the issue date (BDT and reporting currency). */
+    rateToBdt: rate("rate_to_bdt").notNull(),
+    reportingCurrency: currency("reporting_currency").notNull(),
+    rateToReporting: rate("rate_to_reporting").notNull(),
+    rateManual: boolean("rate_manual").notNull().default(false),
+    totalBdtMinor: minor("total_bdt_minor").notNull(),
+    totalReportingMinor: minor("total_reporting_minor").notNull(),
+    paymentProfileId: uuid("payment_profile_id").references(() => paymentProfiles.id, {
+      onDelete: "set null",
+    }),
+    notes: text("notes"),
+    sentAt: timestamp("sent_at", { withTimezone: true }),
+    isDemo: boolean("is_demo").notNull().default(false),
+  },
+  (t) => [
+    uniqueIndex("invoices_owner_number_unique").on(t.ownerId, t.number),
+    index("invoices_owner_status_idx").on(t.ownerId, t.status, t.dueDate),
+    index("invoices_client_idx").on(t.clientId),
+    check("invoices_tax_range", sql`${t.taxBp} BETWEEN 0 AND 10000`),
+    check("invoices_total", sql`${t.totalMinor} = ${t.subtotalMinor} + ${t.taxMinor}`),
+    ownerPolicy("invoices"),
+  ],
+).enableRLS();
+
+export const invoiceItems = pgTable(
+  "invoice_items",
+  {
+    ...baseColumns(),
+    invoiceId: uuid("invoice_id")
+      .notNull()
+      .references(() => invoices.id, { onDelete: "cascade" }),
+    projectId: uuid("project_id").references(() => projects.id, { onDelete: "set null" }),
+    description: text("description").notNull(),
+    /** Thousandths: 1000 = 1, 1500 = 1.5 (hours, later). */
+    qtyMilli: integer("qty_milli").notNull().default(1000),
+    unitMinor: minor("unit_minor").notNull(),
+    amountMinor: minor("amount_minor").notNull(),
+    sortOrder: integer("sort_order").notNull().default(0),
+  },
+  (t) => [
+    index("invoice_items_invoice_idx").on(t.invoiceId, t.sortOrder),
+    check("invoice_items_qty_positive", sql`${t.qtyMilli} > 0`),
+    ownerPolicy("invoice_items"),
+  ],
+).enableRLS();
+
+export const payments = pgTable(
+  "payments",
+  {
+    ...baseColumns(),
+    clientId: uuid("client_id")
+      .notNull()
+      .references(() => clients.id, { onDelete: "cascade" }),
+    projectId: uuid("project_id").references(() => projects.id, { onDelete: "set null" }),
+    invoiceId: uuid("invoice_id").references(() => invoices.id, { onDelete: "set null" }),
+    receivedOn: date("received_on").notNull(),
+    currency: currency("currency").notNull(),
+    grossMinor: minor("gross_minor").notNull(),
+    platformFeeMinor: minor("platform_fee_minor")
+      .notNull()
+      .default(sql`0`),
+    withdrawalFeeMinor: minor("withdrawal_fee_minor")
+      .notNull()
+      .default(sql`0`),
+    netMinor: minor("net_minor").notNull(),
+    platformFeeId: uuid("platform_fee_id").references(() => feeProfiles.id, {
+      onDelete: "set null",
+    }),
+    withdrawalFeeId: uuid("withdrawal_fee_id").references(() => feeProfiles.id, {
+      onDelete: "set null",
+    }),
+    /** FX snapshot for received_on, or the rate you actually got (rate_manual). */
+    rateToBdt: rate("rate_to_bdt").notNull(),
+    reportingCurrency: currency("reporting_currency").notNull(),
+    rateToReporting: rate("rate_to_reporting").notNull(),
+    rateManual: boolean("rate_manual").notNull().default(false),
+    grossBdtMinor: minor("gross_bdt_minor").notNull(),
+    netBdtMinor: minor("net_bdt_minor").notNull(),
+    grossReportingMinor: minor("gross_reporting_minor").notNull(),
+    netReportingMinor: minor("net_reporting_minor").notNull(),
+    method: text("method"),
+    note: text("note"),
+    isDemo: boolean("is_demo").notNull().default(false),
+  },
+  (t) => [
+    index("payments_owner_received_idx").on(t.ownerId, t.receivedOn),
+    index("payments_client_idx").on(t.clientId),
+    index("payments_invoice_idx").on(t.invoiceId),
+    check("payments_gross_positive", sql`${t.grossMinor} > 0`),
+    check(
+      "payments_net",
+      sql`${t.netMinor} = ${t.grossMinor} - ${t.platformFeeMinor} - ${t.withdrawalFeeMinor} AND ${t.netMinor} >= 0`,
+    ),
+    ownerPolicy("payments"),
+  ],
+).enableRLS();
+
+export const expenses = pgTable(
+  "expenses",
+  {
+    ...baseColumns(),
+    clientId: uuid("client_id").references(() => clients.id, { onDelete: "cascade" }),
+    projectId: uuid("project_id").references(() => projects.id, { onDelete: "set null" }),
+    description: text("description").notNull(),
+    category: expenseCategory("category").notNull().default("other"),
+    spentOn: date("spent_on").notNull(),
+    amountMinor: minor("amount_minor").notNull(),
+    currency: currency("currency").notNull(),
+    rateToBdt: rate("rate_to_bdt").notNull(),
+    reportingCurrency: currency("reporting_currency").notNull(),
+    rateToReporting: rate("rate_to_reporting").notNull(),
+    rateManual: boolean("rate_manual").notNull().default(false),
+    amountBdtMinor: minor("amount_bdt_minor").notNull(),
+    amountReportingMinor: minor("amount_reporting_minor").notNull(),
+    /** A monthly expense: on next_on, a copy is logged and next_on moves a month on. */
+    repeatsMonthly: boolean("repeats_monthly").notNull().default(false),
+    nextOn: date("next_on"),
+    /** The repeating expense this entry was copied from. */
+    repeatOfId: uuid("repeat_of_id"),
+    note: text("note"),
+    isDemo: boolean("is_demo").notNull().default(false),
+  },
+  (t) => [
+    index("expenses_owner_spent_idx").on(t.ownerId, t.spentOn),
+    index("expenses_client_idx").on(t.clientId),
+    check("expenses_amount_positive", sql`${t.amountMinor} > 0`),
+    check("expenses_repeat_next", sql`NOT ${t.repeatsMonthly} OR ${t.nextOn} IS NOT NULL`),
+    ownerPolicy("expenses"),
   ],
 ).enableRLS();

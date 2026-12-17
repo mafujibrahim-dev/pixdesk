@@ -8,7 +8,7 @@ export type Currency = (typeof CURRENCIES)[number];
 export type Money = { minor: bigint; currency: Currency };
 
 /** Minor units per major unit. All supported currencies use 2 decimals. */
-const MINOR_DIGITS: Record<Currency, number> = { USD: 2, GBP: 2, EUR: 2, BDT: 2 };
+export const MINOR_DIGITS: Record<Currency, number> = { USD: 2, GBP: 2, EUR: 2, BDT: 2 };
 
 const SYMBOLS: Record<Currency, string> = { USD: "$", GBP: "£", EUR: "€", BDT: "৳" };
 

@@ -1,22 +1,37 @@
-import { Trash2 } from "lucide-react";
+import { Building2, Percent, Trash2, type LucideIcon } from "lucide-react";
+import type { Metadata } from "next";
 import Link from "next/link";
-import { SectionPage } from "@/components/shell/section-page";
 import { messages } from "@/lib/i18n";
+
+const t = messages.settingsPage;
+
+export const metadata: Metadata = { title: t.title };
+
+const SECTIONS: { href: string; icon: LucideIcon; title: string; body: string }[] = [
+  { href: "/settings/business", icon: Building2, title: t.businessTitle, body: t.businessBody },
+  { href: "/settings/money", icon: Percent, title: t.moneyTitle, body: t.moneyBody },
+  { href: "/settings/trash", icon: Trash2, title: messages.trash.title, body: t.trashBody },
+];
 
 export default function SettingsPage() {
   return (
     <div className="mx-auto w-full max-w-6xl space-y-6">
-      <SectionPage section="settings" />
-      <Link
-        href="/settings/trash"
-        className="hover:bg-accent flex items-center gap-3 rounded-xl border p-4 transition-colors"
-      >
-        <Trash2 className="text-muted-foreground size-5" aria-hidden />
-        <div>
-          <p className="font-medium">{messages.trash.title}</p>
-          <p className="text-muted-foreground text-sm">{messages.trash.emptyBody}</p>
-        </div>
-      </Link>
+      <h1 className="text-2xl font-semibold tracking-tight">{t.title}</h1>
+      <div className="grid gap-3 md:grid-cols-2">
+        {SECTIONS.map(({ href, icon: Icon, title, body }) => (
+          <Link
+            key={href}
+            href={href}
+            className="hover:bg-accent flex items-start gap-3 rounded-xl border p-4 transition-colors"
+          >
+            <Icon className="text-muted-foreground mt-0.5 size-5 shrink-0" aria-hidden />
+            <div>
+              <p className="font-medium">{title}</p>
+              <p className="text-muted-foreground text-sm">{body}</p>
+            </div>
+          </Link>
+        ))}
+      </div>
     </div>
   );
 }
