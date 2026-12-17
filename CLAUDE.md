@@ -1,0 +1,64 @@
+# PixDesk — notes for Claude
+
+Private, single-user freelance business OS. Full product spec: `BUILD_SPEC.md`. Build phase by phase;
+show a plan and wait for "go" before each phase.
+
+## Stack
+
+- Next.js 15 App Router, TypeScript strict (`noUncheckedIndexedAccess` on), pnpm
+- Supabase: Postgres + Auth (email/password + TOTP MFA). Drizzle ORM, migrations in `drizzle/`
+- Tailwind v4 + shadcn/ui (new-york, neutral), lucide icons, next-themes
+- Zod v4 for every form/API input. Vitest (unit), Playwright (e2e)
+- Hosting: Railway via `Dockerfile` (Next standalone output)
+
+## Commands
+
+| Task                      | Command                                                       |
+| ------------------------- | ------------------------------------------------------------- |
+| Dev server                | `pnpm dev`                                                    |
+| Unit tests                | `pnpm test`                                                   |
+| E2E tests                 | `pnpm test:e2e` (needs `.env.test.local` for signed-in tests) |
+| Types / lint              | `pnpm typecheck`, `pnpm lint`                                 |
+| New migration from schema | `pnpm db:generate`                                            |
+| Custom SQL migration      | `pnpm drizzle-kit generate --custom --name=<name>`            |
+| Apply migrations          | `pnpm db:migrate`                                             |
+| Create owner + defaults   | `pnpm owner:create`                                           |
+| Fake data                 | `pnpm db:seed` (`--reset` to replace)                         |
+
+## Layout
+
+- `src/app/(auth)` login, `/login/mfa`, `/setup-2fa`, `/not-allowed`
+- `src/app/(app)` signed-in sections; `layout.tsx` calls `requireOwner()`
+- `src/middleware.ts` routes every request by access state (see `src/lib/auth/access.ts`)
+- `src/db/schema.ts` all tables; `drizzle/` migrations (`0001_auth_guard.sql` is hand-written)
+- `src/lib/` time, money, allowlist, rate limit, env, i18n; `messages/en.ts` all UI text
+- `scripts/` CLI scripts (own DB client; never import `src/db`, which is server-only)
+
+## Rules (from the spec — non-negotiable)
+
+- **Time:** store UTC; "today" is the Asia/Dhaka day. Use `src/lib/time.ts`, never `new Date().toISOString().slice(0,10)`.
+  Work week Sun–Thu by default (`settings.work_days`).
+- **Money:** `bigint` minor units + `char(3)` currency. Never floats. Parse with `parseToMinor`, show with `formatMoney` (BDT = ৳).
+- **FX (Phase 2):** each payment/invoice/expense stores its own rate snapshot; manual override allowed.
+- **Soft delete only:** set `deleted_at`; queries must filter `deleted_at IS NULL`. Trash keeps 30 days.
+- **Activity log:** `summary` in "Entity: Before → After" form.
+- **UI text:** only in `messages/en.ts`. Empty states always have a CTA.
+
+## Security decisions
+
+- Access = allowlisted email (`ALLOWED_EMAIL`) + verified TOTP + session at `aal2`. Enforced in middleware,
+  again in `requireOwner()`, and the login action refuses other emails before calling Supabase.
+- Sign-ups: disabled in Supabase settings **and** guarded by the `hook_allowlist_signup` auth hook
+  (reads `private.app_config.allowed_email`).
+- RLS enabled on every table with `owner_id = auth.uid()` policies (defined in `schema.ts` via `pgPolicy`).
+  The anon role has no table grants.
+- **Drizzle connects as the DB owner and bypasses RLS.** Every query must filter by `ownerId` from `requireOwner()`.
+- Login rate limit: 5 attempts / 15 min / IP (in-memory; fine for one instance).
+- Secrets only in env. `server-only` guards `src/db` and `src/lib/server-env.ts`.
+
+## Decisions log
+
+- 2026-12-17 Phase 0: Drizzle over Prisma (SQL-first, RLS policies in schema). Password + TOTP over magic link
+  (no dependency on email delivery). Railway hosting. Cloud Supabase dev project (no Docker locally).
+  Invoice numbers restart yearly (PIX-2027-001). Tags as `text[]` on clients. Configurable lead sources and
+  project statuses are tables; client stage is a fixed enum (analytics depend on it).

@@ -1,0 +1,86 @@
+# PixDesk
+
+Private freelance business OS for one user: clients and pipeline, projects and tasks, invoices,
+payments with fee and FX breakdown to BDT, and analytics.
+
+## Requirements
+
+- Node.js 20.18+ (22 LTS recommended) and pnpm 10
+- A Supabase project (free tier is fine). Use a separate project for development.
+
+## Local setup
+
+1. **Install dependencies**
+
+   ```bash
+   pnpm install
+   pnpm exec playwright install chromium   # only for e2e tests
+   ```
+
+2. **Create `.env.local`** from `.env.example` and fill in:
+
+   | Variable                                                    | Where to find it                                           |
+   | ----------------------------------------------------------- | ---------------------------------------------------------- |
+   | `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Supabase → Project Settings → API                          |
+   | `SUPABASE_SERVICE_ROLE_KEY`                                 | Same page. Server/scripts only; never expose it            |
+   | `DATABASE_URL`                                              | Database → Connect → Transaction pooler (port 6543)        |
+   | `DIRECT_DATABASE_URL`                                       | Database → Connect → Session pooler or direct (port 5432)  |
+   | `ALLOWED_EMAIL`                                             | The only email allowed to sign in                          |
+   | `NEXT_PUBLIC_APP_URL`                                       | `http://localhost:3000` locally; your domain in production |
+
+3. **Configure Supabase Auth** (Dashboard → Authentication):
+   - _Sign In / Providers → Email:_ turn **off** "Allow new users to sign up". Keep email provider on.
+   - _Multi-Factor:_ make sure **TOTP** is enabled.
+   - _URL Configuration:_ set Site URL to `NEXT_PUBLIC_APP_URL`.
+
+4. **Create the database tables**
+
+   ```bash
+   pnpm db:migrate
+   ```
+
+5. **Turn on the sign-up guard** (Authentication → Hooks → _Before User Created_):
+   choose _Postgres_, schema `public`, function `hook_allowlist_signup`.
+
+6. **Create your account and defaults.** You type the password in the terminal; it is never saved.
+
+   ```bash
+   pnpm owner:create
+   pnpm db:seed          # optional fake data: 8 clients across UK/US/EU/BD
+   ```
+
+7. **Run it**
+   ```bash
+   pnpm dev
+   ```
+   Open http://localhost:3000, sign in, scan the QR code with your authenticator app, and enter the code.
+
+## Tests
+
+```bash
+pnpm test          # unit tests (time zones, money, allowlist, rate limit)
+pnpm test:e2e      # browser tests on desktop + mobile
+```
+
+Signed-in e2e tests need `.env.test.local` with `E2E_PASSWORD` and `E2E_TOTP_SECRET` (the key shown under
+the QR code during 2FA setup). Without them those tests are skipped. Use a dev Supabase project for this.
+
+## Deployment (Railway)
+
+1. New service → Deploy from repo. Railway detects the `Dockerfile`.
+2. Add all variables from `.env.example` (not the E2E ones). Set the three `NEXT_PUBLIC_*` values as
+   **build** variables too, because Next.js bakes them into the browser bundle.
+3. Run migrations from your machine against production: `DIRECT_DATABASE_URL=… pnpm db:migrate`.
+4. Run `pnpm owner:create` once against production.
+5. Add the production URL to Supabase → Authentication → URL Configuration.
+
+## Backups and restore
+
+Supabase takes daily backups on paid plans. On the free plan, run a nightly
+`pg_dump "$DIRECT_DATABASE_URL" > pixdesk-$(date +%F).sql` (a scheduled job is planned for Phase 3).
+Restore: `psql "$DIRECT_DATABASE_URL" < pixdesk-YYYY-MM-DD.sql` into an empty database.
+
+## Losing your authenticator
+
+In Supabase → Authentication → Users → your user, delete the TOTP factor. Your next sign-in sends you to
+2FA setup again.

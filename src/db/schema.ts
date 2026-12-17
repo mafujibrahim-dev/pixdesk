@@ -1,0 +1,351 @@
+import { sql } from "drizzle-orm";
+import {
+  bigint,
+  boolean,
+  char,
+  check,
+  date,
+  index,
+  integer,
+  jsonb,
+  pgEnum,
+  pgPolicy,
+  pgTable,
+  smallint,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from "drizzle-orm/pg-core";
+import { authenticatedRole, authUid, authUsers } from "drizzle-orm/supabase";
+
+/* ------------------------------------------------------------------ */
+/* Shared column helpers                                               */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Every table: uuid id, owner_id (the single Supabase user), timestamps (UTC),
+ * and deleted_at for soft delete (Trash keeps rows for 30 days).
+ */
+const baseColumns = () => ({
+  id: uuid("id").primaryKey().defaultRandom(),
+  ownerId: uuid("owner_id")
+    .notNull()
+    .default(sql`auth.uid()`)
+    .references(() => authUsers.id, { onDelete: "cascade" }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .notNull()
+    .defaultNow()
+    .$onUpdate(() => new Date()),
+  deletedAt: timestamp("deleted_at", { withTimezone: true }),
+});
+
+/** Row-level security: a signed-in user sees and changes only their own rows. */
+const ownerPolicy = (table: string) =>
+  pgPolicy(`${table}_owner_all`, {
+    as: "permissive",
+    for: "all",
+    to: authenticatedRole,
+    using: sql`owner_id = ${authUid}`,
+    withCheck: sql`owner_id = ${authUid}`,
+  });
+
+/** Money columns: integer minor units + ISO currency. */
+const minor = (name: string) => bigint(name, { mode: "bigint" });
+const currency = (name: string) => char(name, { length: 3 });
+
+/* ------------------------------------------------------------------ */
+/* Enums                                                               */
+/* ------------------------------------------------------------------ */
+
+export const clientStage = pgEnum("client_stage", [
+  "new_lead",
+  "opportunity",
+  "proposal_sent",
+  "won",
+  "lost",
+]);
+export const pricingType = pgEnum("pricing_type", ["fixed", "hourly", "retainer"]);
+export const paymentStatus = pgEnum("payment_status", [
+  "unpaid",
+  "partially_paid",
+  "paid",
+  "not_applicable",
+]);
+export const taskPriority = pgEnum("task_priority", ["low", "medium", "high", "urgent"]);
+export const taskStatus = pgEnum("task_status", ["todo", "doing", "done"]);
+export const projectUpdateType = pgEnum("project_update_type", [
+  "update",
+  "client_feedback",
+  "revision_request",
+]);
+
+/* ------------------------------------------------------------------ */
+/* Settings and configurable lists                                     */
+/* ------------------------------------------------------------------ */
+
+export const settings = pgTable(
+  "settings",
+  {
+    ...baseColumns(),
+    timezone: text("timezone").notNull().default("Asia/Dhaka"),
+    /** 0 = Sunday … 6 = Saturday. Default Sunday–Thursday. */
+    workDays: smallint("work_days")
+      .array()
+      .notNull()
+      .default(sql`'{0,1,2,3,4}'::smallint[]`),
+    reportingCurrency: currency("reporting_currency").notNull().default("USD"),
+    invoicePrefix: text("invoice_prefix").notNull().default("PIX"),
+    businessName: text("business_name").notNull().default("PixGads"),
+    businessEmail: text("business_email"),
+    businessWebsite: text("business_website").default("https://pixgads.com"),
+  },
+  (t) => [uniqueIndex("settings_owner_unique").on(t.ownerId), ownerPolicy("settings")],
+).enableRLS();
+
+export const leadSources = pgTable(
+  "lead_sources",
+  {
+    ...baseColumns(),
+    name: text("name").notNull(),
+    sortOrder: integer("sort_order").notNull().default(0),
+    active: boolean("active").notNull().default(true),
+  },
+  (t) => [
+    uniqueIndex("lead_sources_owner_name_unique").on(t.ownerId, sql`lower(${t.name})`),
+    ownerPolicy("lead_sources"),
+  ],
+).enableRLS();
+
+export const projectStatuses = pgTable(
+  "project_statuses",
+  {
+    ...baseColumns(),
+    name: text("name").notNull(),
+    color: text("color").notNull().default("slate"),
+    sortOrder: integer("sort_order").notNull().default(0),
+    /** Closed statuses (Completed, Cancelled) don't count as active work. */
+    isClosed: boolean("is_closed").notNull().default(false),
+  },
+  (t) => [
+    uniqueIndex("project_statuses_owner_name_unique").on(t.ownerId, sql`lower(${t.name})`),
+    ownerPolicy("project_statuses"),
+  ],
+).enableRLS();
+
+/* ------------------------------------------------------------------ */
+/* Clients                                                             */
+/* ------------------------------------------------------------------ */
+
+export const clients = pgTable(
+  "clients",
+  {
+    ...baseColumns(),
+    name: text("name").notNull(),
+    company: text("company"),
+    website: text("website"),
+    email: text("email"),
+    /** E.164, e.g. +447700900123 */
+    phone: text("phone"),
+    /** ISO 3166-1 alpha-2 of the phone's country code, checked against `country`. */
+    phoneCountry: char("phone_country", { length: 2 }),
+    /** ISO 3166-1 alpha-2 */
+    country: char("country", { length: 2 }),
+    /** IANA timezone, e.g. Europe/London */
+    timezone: text("timezone"),
+    leadSourceId: uuid("lead_source_id").references(() => leadSources.id, {
+      onDelete: "set null",
+    }),
+    stage: clientStage("stage").notNull().default("new_lead"),
+    lostReason: text("lost_reason"),
+    expectedValueMinor: minor("expected_value_minor"),
+    expectedCurrency: currency("expected_currency"),
+    nextFollowUpAt: timestamp("next_follow_up_at", { withTimezone: true }),
+    tags: text("tags")
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+  },
+  (t) => [
+    index("clients_owner_stage_idx").on(t.ownerId, t.stage),
+    index("clients_follow_up_idx").on(t.ownerId, t.nextFollowUpAt),
+    index("clients_email_idx").on(t.ownerId, sql`lower(${t.email})`),
+    check("clients_lost_reason_required", sql`${t.stage} <> 'lost' OR ${t.lostReason} IS NOT NULL`),
+    check(
+      "clients_expected_value_pair",
+      sql`(${t.expectedValueMinor} IS NULL) = (${t.expectedCurrency} IS NULL)`,
+    ),
+    ownerPolicy("clients"),
+  ],
+).enableRLS();
+
+export const clientNotes = pgTable(
+  "client_notes",
+  {
+    ...baseColumns(),
+    clientId: uuid("client_id")
+      .notNull()
+      .references(() => clients.id, { onDelete: "cascade" }),
+    body: text("body").notNull(),
+  },
+  (t) => [
+    index("client_notes_client_idx").on(t.clientId, t.createdAt),
+    ownerPolicy("client_notes"),
+  ],
+).enableRLS();
+
+/* ------------------------------------------------------------------ */
+/* Projects and tasks                                                  */
+/* ------------------------------------------------------------------ */
+
+export const projects = pgTable(
+  "projects",
+  {
+    ...baseColumns(),
+    clientId: uuid("client_id")
+      .notNull()
+      .references(() => clients.id, { onDelete: "restrict" }),
+    title: text("title").notNull(),
+    serviceType: text("service_type"),
+    pricingType: pricingType("pricing_type").notNull().default("fixed"),
+    valueMinor: minor("value_minor"),
+    currency: currency("currency").notNull().default("USD"),
+    hourlyRateMinor: minor("hourly_rate_minor"),
+    statusId: uuid("status_id").references(() => projectStatuses.id, { onDelete: "set null" }),
+    paymentStatus: paymentStatus("payment_status").notNull().default("unpaid"),
+    startDate: date("start_date"),
+    deadline: date("deadline"),
+    paymentDueDate: date("payment_due_date"),
+    revisionsIncluded: integer("revisions_included").notNull().default(0),
+    description: text("description"),
+    /** Where the work came through (Upwork, Fiverr, Direct…); drives fee calculation in Phase 2. */
+    sourcePlatform: text("source_platform"),
+  },
+  (t) => [
+    index("projects_owner_status_idx").on(t.ownerId, t.statusId),
+    index("projects_client_idx").on(t.clientId),
+    index("projects_deadline_idx").on(t.ownerId, t.deadline),
+    check("projects_revisions_nonnegative", sql`${t.revisionsIncluded} >= 0`),
+    ownerPolicy("projects"),
+  ],
+).enableRLS();
+
+export const tasks = pgTable(
+  "tasks",
+  {
+    ...baseColumns(),
+    /** Null for personal tasks. */
+    projectId: uuid("project_id").references(() => projects.id, { onDelete: "cascade" }),
+    title: text("title").notNull(),
+    priority: taskPriority("priority").notNull().default("medium"),
+    dueAt: timestamp("due_at", { withTimezone: true }),
+    status: taskStatus("status").notNull().default("todo"),
+    sortOrder: integer("sort_order").notNull().default(0),
+    isRecurring: boolean("is_recurring").notNull().default(false),
+    /** RFC 5545 RRULE, e.g. FREQ=WEEKLY;BYDAY=SU */
+    recurrenceRule: text("recurrence_rule"),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+  },
+  (t) => [
+    index("tasks_owner_due_idx").on(t.ownerId, t.dueAt),
+    index("tasks_project_idx").on(t.projectId, t.sortOrder),
+    check("tasks_recurrence_rule", sql`NOT ${t.isRecurring} OR ${t.recurrenceRule} IS NOT NULL`),
+    ownerPolicy("tasks"),
+  ],
+).enableRLS();
+
+export const checklistItems = pgTable(
+  "checklist_items",
+  {
+    ...baseColumns(),
+    projectId: uuid("project_id").references(() => projects.id, { onDelete: "cascade" }),
+    taskId: uuid("task_id").references(() => tasks.id, { onDelete: "cascade" }),
+    text: text("text").notNull(),
+    done: boolean("done").notNull().default(false),
+    sortOrder: integer("sort_order").notNull().default(0),
+  },
+  (t) => [
+    check("checklist_items_one_parent", sql`num_nonnulls(${t.projectId}, ${t.taskId}) = 1`),
+    index("checklist_items_project_idx").on(t.projectId),
+    index("checklist_items_task_idx").on(t.taskId),
+    ownerPolicy("checklist_items"),
+  ],
+).enableRLS();
+
+export const projectUpdates = pgTable(
+  "project_updates",
+  {
+    ...baseColumns(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    body: text("body").notNull(),
+    type: projectUpdateType("type").notNull().default("update"),
+  },
+  (t) => [
+    index("project_updates_project_idx").on(t.projectId, t.createdAt),
+    ownerPolicy("project_updates"),
+  ],
+).enableRLS();
+
+export const attachments = pgTable(
+  "attachments",
+  {
+    ...baseColumns(),
+    projectId: uuid("project_id").references(() => projects.id, { onDelete: "cascade" }),
+    clientId: uuid("client_id").references(() => clients.id, { onDelete: "cascade" }),
+    label: text("label").notNull(),
+    url: text("url").notNull(),
+  },
+  (t) => [
+    check("attachments_one_parent", sql`num_nonnulls(${t.projectId}, ${t.clientId}) = 1`),
+    ownerPolicy("attachments"),
+  ],
+).enableRLS();
+
+/* ------------------------------------------------------------------ */
+/* Notifications and activity                                          */
+/* ------------------------------------------------------------------ */
+
+export const notifications = pgTable(
+  "notifications",
+  {
+    ...baseColumns(),
+    type: text("type").notNull(),
+    title: text("title").notNull(),
+    body: text("body"),
+    link: text("link"),
+    entityType: text("entity_type"),
+    entityId: uuid("entity_id"),
+    readAt: timestamp("read_at", { withTimezone: true }),
+    /** e.g. "task_due_today:<task id>:2026-12-17", so a reminder is created only once. */
+    dedupeKey: text("dedupe_key"),
+  },
+  (t) => [
+    uniqueIndex("notifications_dedupe_unique").on(t.ownerId, t.dedupeKey),
+    index("notifications_unread_idx").on(t.ownerId, t.readAt, t.createdAt),
+    ownerPolicy("notifications"),
+  ],
+).enableRLS();
+
+export const activityLog = pgTable(
+  "activity_log",
+  {
+    ...baseColumns(),
+    entityType: text("entity_type").notNull(),
+    entityId: uuid("entity_id").notNull(),
+    /** created, updated, deleted, restored, stage_changed, status_changed… */
+    action: text("action").notNull(),
+    field: text("field"),
+    before: jsonb("before"),
+    after: jsonb("after"),
+    /** Human-readable line: "Client A: Opportunity → New lead" */
+    summary: text("summary").notNull(),
+  },
+  (t) => [
+    index("activity_log_entity_idx").on(t.entityType, t.entityId, t.createdAt),
+    index("activity_log_owner_recent_idx").on(t.ownerId, t.createdAt),
+    ownerPolicy("activity_log"),
+  ],
+).enableRLS();
