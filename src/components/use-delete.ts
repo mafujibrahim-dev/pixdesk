@@ -1,6 +1,5 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { useConfirm } from "@/components/ui/confirm";
 import { fill, messages } from "@/lib/i18n";
@@ -14,7 +13,6 @@ const t = messages.trash;
  */
 export function useDelete() {
   const confirm = useConfirm();
-  const router = useRouter();
 
   return async function remove(
     ref: TrashRef & { label: string },
@@ -34,7 +32,6 @@ export function useDelete() {
       return false;
     }
     opts.onDeleted?.();
-    router.refresh();
     toast(fill(t.moved, { label: ref.label }), {
       duration: 8000,
       action: {
@@ -43,7 +40,6 @@ export function useDelete() {
           const r = await restoreItem({ type: ref.type, id: ref.id });
           if (r.ok) toast.success(fill(t.restored, { label: ref.label }));
           else toast.error(r.error);
-          router.refresh();
         },
       },
     });

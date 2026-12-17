@@ -1,7 +1,6 @@
 "use client";
 
 import { ExternalLink, Link2, Trash2 } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { toast } from "sonner";
 import { useDelete } from "@/components/use-delete";
@@ -20,7 +19,6 @@ export function LinksPanel({
   parent: { clientId: string } | { projectId: string };
   links: { id: string; label: string; url: string }[];
 }) {
-  const router = useRouter();
   const remove = useDelete();
   const [label, setLabel] = useState("");
   const [url, setUrl] = useState("");
@@ -43,7 +41,6 @@ export function LinksPanel({
       setUrl("");
       setError("");
       toast.success(t.added);
-      router.refresh();
     });
 
   return (

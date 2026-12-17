@@ -1,7 +1,6 @@
 "use client";
 
 import { Trash2 } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { toast } from "sonner";
 import { useDelete } from "@/components/use-delete";
@@ -21,7 +20,6 @@ export function NotesPanel({
   clientId: string;
   notes: { id: string; body: string; createdAt: Date }[];
 }) {
-  const router = useRouter();
   const remove = useDelete();
   const [body, setBody] = useState("");
   const [pending, start] = useTransition();
@@ -32,7 +30,6 @@ export function NotesPanel({
       if (!res.ok) return void toast.error(res.fieldErrors?.body ?? res.error);
       setBody("");
       toast.success(t.noteAdded);
-      router.refresh();
     });
 
   return (

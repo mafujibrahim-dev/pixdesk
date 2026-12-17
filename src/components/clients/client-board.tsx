@@ -20,8 +20,7 @@ import {
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/misc";
 import { STAGE_TONE, STAGES, stageLabel, type Stage } from "@/config/stages";
@@ -43,7 +42,6 @@ function group(clients: ClientRow[]): Columns {
 }
 
 export function ClientBoard({ clients, showLost }: { clients: ClientRow[]; showLost: boolean }) {
-  const router = useRouter();
   const [cols, setCols] = useState<Columns>(() => group(clients));
   const [activeId, setActiveId] = useState<string | null>(null);
   const [pendingLost, setPendingLost] = useState<{
@@ -57,6 +55,7 @@ export function ClientBoard({ clients, showLost }: { clients: ClientRow[]; showL
   // Server data wins whenever it changes (after refresh or filters).
   useEffect(() => setCols(group(clients)), [clients]);
 
+  const dndId = useId();
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
@@ -98,7 +97,6 @@ export function ClientBoard({ clients, showLost }: { clients: ClientRow[]; showL
       const name = next[stage].find((c) => c.id === id)?.name ?? "";
       toast.success(fill(t.moved, { name, stage: stageLabel(stage) }));
     }
-    router.refresh();
   };
 
   const onDragStart = (e: DragStartEvent) => setActiveId(String(e.active.id));
@@ -147,6 +145,7 @@ export function ClientBoard({ clients, showLost }: { clients: ClientRow[]; showL
   return (
     <>
       <DndContext
+        id={dndId}
         sensors={sensors}
         collisionDetection={closestCorners}
         onDragStart={onDragStart}

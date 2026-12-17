@@ -2,7 +2,6 @@
 
 import { RotateCcw, Trash2 } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useTransition } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -25,7 +24,6 @@ type Item = {
 };
 
 export function TrashList({ items, days }: { items: Item[]; days: number }) {
-  const router = useRouter();
   const confirm = useConfirm();
   const [pending, start] = useTransition();
 
@@ -47,7 +45,6 @@ export function TrashList({ items, days }: { items: Item[]; days: number }) {
       const r = await restoreItem({ type: item.type, id: item.id });
       if (r.ok) toast.success(fill(t.restored, { label: truncate(item.label) }));
       else toast.error(r.error);
-      router.refresh();
     });
 
   const onPurge = async (item: Item) => {
@@ -62,7 +59,6 @@ export function TrashList({ items, days }: { items: Item[]; days: number }) {
       const r = await purgeItem({ type: item.type, id: item.id });
       if (r.ok) toast.success(t.purged);
       else toast.error(r.error);
-      router.refresh();
     });
   };
 

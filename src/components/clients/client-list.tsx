@@ -2,7 +2,6 @@
 
 import { ArrowDown, ArrowUp, ChevronsUpDown, Trash2 } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useMemo, useState, useTransition } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -38,7 +37,6 @@ const sorters: Record<SortKey, (a: ClientRow, b: ClientRow) => number> = {
 };
 
 export function ClientList({ clients }: { clients: ClientRow[] }) {
-  const router = useRouter();
   const confirm = useConfirm();
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: "name", dir: 1 });
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -69,7 +67,6 @@ export function ClientList({ clients }: { clients: ClientRow[] }) {
         fill(t.moved, { name: fill(t.selected, { n: ids.length }), stage: stageLabel(stage) }),
       );
       setSelected(new Set());
-      router.refresh();
     });
 
   const remove = async () => {
@@ -85,7 +82,6 @@ export function ClientList({ clients }: { clients: ClientRow[] }) {
       const res = await bulkDeleteClientsAction({ ids });
       if (!res.ok) return void toast.error(res.error);
       setSelected(new Set());
-      router.refresh();
       toast(fill(t.movedMany, { n: ids.length }), {
         duration: 8000,
         action: {
@@ -93,7 +89,6 @@ export function ClientList({ clients }: { clients: ClientRow[] }) {
           onClick: async () => {
             for (const id of ids) await restoreItem({ type: "client", id });
             toast.success(fill(t.restoredMany, { n: ids.length }));
-            router.refresh();
           },
         },
       });

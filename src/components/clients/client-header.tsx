@@ -40,7 +40,6 @@ export function ClientHeader({
       if (!res.ok) return void toast.error(res.error);
       setFollow(at);
       toast.success(at ? t.followUpSaved : t.followUpCleared);
-      router.refresh();
     });
 
   return (

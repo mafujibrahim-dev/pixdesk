@@ -2,7 +2,6 @@
 
 import { AlertTriangle } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useMemo, useState, useTransition } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -101,7 +100,6 @@ function ClientForm({
   onDone: (id: string) => void;
   onCancel: () => void;
 }) {
-  const router = useRouter();
   const [v, setV] = useState<State>(() => initialState(client, defaultStage));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [duplicates, setDuplicates] = useState<DuplicateMatch[]>([]);
@@ -137,7 +135,6 @@ function ClientForm({
         return;
       }
       toast.success(client ? t.updated : t.created);
-      router.refresh();
       onDone(res.data.id);
     });
 

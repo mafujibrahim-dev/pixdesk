@@ -359,6 +359,7 @@ export const en = {
     pinToday: "Pin to My Day",
     pinned: "Pinned to today",
     unpinned: "Unpinned",
+    unpin: "Unpin from My Day",
     markDone: "Mark “{title}” done",
     markOpen: "Reopen “{title}”",
     done: "“{title}” done",
