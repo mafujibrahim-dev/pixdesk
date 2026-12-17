@@ -1,5 +1,6 @@
 import "server-only";
 import { and, eq } from "drizzle-orm";
+import { addDays } from "@/lib/date-range";
 import { formatRate, invertRate, parseRate, rateFromNumber } from "@/lib/fx";
 import { CURRENCIES, type Currency } from "@/lib/money";
 import { todayKey } from "@/lib/time";
@@ -129,12 +130,6 @@ async function readCache(ownerId: string, day: string, base: Currency, quote: Cu
       ),
     );
   return row ? { rate: formatRate(parseRate(row.rate)), source: row.source } : null;
-}
-
-function addDays(day: string, n: number): string {
-  const d = new Date(`${day}T00:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + n);
-  return d.toISOString().slice(0, 10);
 }
 
 /** The reporting currency from settings (USD by default). */

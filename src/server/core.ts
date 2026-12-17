@@ -25,7 +25,18 @@ export function owned(table: { ownerId: PgColumn }, ownerId: string): SQL {
   return eq(table.ownerId, ownerId);
 }
 
-export type EntityType = "client" | "project" | "task" | "note" | "link" | "update" | "checklist";
+export type EntityType =
+  | "client"
+  | "project"
+  | "task"
+  | "note"
+  | "link"
+  | "update"
+  | "checklist"
+  | "payment"
+  | "invoice"
+  | "expense"
+  | "retainer";
 
 /** Writes one activity-log row. `summary` follows "Entity: Before → After". */
 export async function logActivity(

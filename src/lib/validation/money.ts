@@ -1,7 +1,9 @@
 import { z } from "zod";
 import { isRate, parsePercentBp } from "@/lib/fx";
 import { messages } from "@/lib/i18n";
-import { optAmount, optText, optUrl, optUuid, reqText } from "./common";
+import { parseToMinor } from "@/lib/money";
+import { todayKey } from "@/lib/time";
+import { currency, optAmount, optText, optUrl, optUuid, reqText } from "./common";
 
 const e = messages.errors;
 const m = messages.money;
@@ -61,3 +63,55 @@ export const businessInput = z.object({
   defaultPaymentProfileId: optUuid,
 });
 export type BusinessInput = z.input<typeof businessInput>;
+
+/** A required amount above zero. */
+export const reqAmount = z
+  .string()
+  .trim()
+  .min(1, e.required)
+  .max(20, e.tooLong)
+  .refine((v) => {
+    try {
+      return parseToMinor(v, "USD") > 0n;
+    } catch {
+      return false;
+    }
+  }, e.amount);
+
+export const paymentInput = z
+  .object({
+    id: z.uuid().optional(),
+    clientId: z.uuid(m.clientRequired),
+    projectId: optUuid,
+    invoiceId: optUuid,
+    receivedOn: z.iso.date(e.date),
+    currency,
+    gross: reqAmount,
+    platformFeeId: optUuid,
+    withdrawalFeeId: optUuid,
+    platformFee: optAmount,
+    withdrawalFee: optAmount,
+    /** Empty: use the day's fetched rate. */
+    rateToBdt: optRate,
+    rateToReporting: optRate,
+    /** True when you typed the BDT rate yourself (e.g. the rate Payoneer gave you). */
+    rateManual: z.boolean().default(false),
+    method: optText(60),
+    note: optText(1000),
+  })
+  .superRefine((v, ctx) => {
+    if (v.receivedOn > todayKey()) {
+      ctx.addIssue({ code: "custom", path: ["receivedOn"], message: m.noFuture });
+    }
+    try {
+      const gross = parseToMinor(v.gross, v.currency);
+      const pf = v.platformFee ? parseToMinor(v.platformFee, v.currency) : 0n;
+      const wf = v.withdrawalFee ? parseToMinor(v.withdrawalFee, v.currency) : 0n;
+      if (pf + wf > gross) {
+        ctx.addIssue({ code: "custom", path: ["withdrawalFee"], message: m.feesTooHigh });
+      }
+    } catch {
+      // field-level checks already report bad amounts
+    }
+  });
+export type PaymentInput = z.input<typeof paymentInput>;

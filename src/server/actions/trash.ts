@@ -5,7 +5,19 @@ import { action, withReminderCheck } from "../core";
 import { purge, restore, softDelete } from "../trash";
 
 const ref = z.object({
-  type: z.enum(["client", "project", "task", "note", "link", "update", "checklist"]),
+  type: z.enum([
+    "client",
+    "project",
+    "task",
+    "note",
+    "link",
+    "update",
+    "checklist",
+    "payment",
+    "invoice",
+    "expense",
+    "retainer",
+  ]),
   id: z.uuid(),
 });
 export type TrashRef = z.infer<typeof ref>;

@@ -5,14 +5,17 @@ import { CURRENCIES } from "@/lib/money";
 import {
   businessInput,
   feeProfileInput,
+  paymentInput,
   paymentProfileInput,
   toggleInput,
   type BusinessInput,
   type FeeProfileInput,
+  type PaymentInput,
   type PaymentProfileInput,
 } from "@/lib/validation/money";
 import { action } from "../core";
 import { ratesFor } from "../fx";
+import { savePayment } from "../payments";
 import {
   saveBusiness,
   saveFeeProfile,
@@ -50,4 +53,8 @@ export async function ratesAction(input: z.input<typeof ratesInput>) {
   return action(ratesInput, input, (v, ownerId) => ratesFor(ownerId, v.day, v.currency), {
     revalidate: false,
   });
+}
+
+export async function savePaymentAction(input: PaymentInput) {
+  return action(paymentInput, input, (v, ownerId) => savePayment(ownerId, v));
 }

@@ -3,7 +3,24 @@ import { and, eq, inArray, isNotNull, isNull, lt, or } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
 import { fill, messages } from "@/lib/i18n";
 import { activityLabel } from "@/lib/activity-summary";
+import { formatMoney, type Currency } from "@/lib/money";
 import { db, logActivity, owned, schema as s, UserError, type EntityType, type Tx } from "./core";
+import { refreshForPayments } from "./money-status";
+
+/** "$1,000.00 · Olivia Bennett" */
+function paymentLabel(gross: bigint, currency: string, clientName: string) {
+  return `${formatMoney(gross, currency as Currency)} · ${clientName}`;
+}
+
+/** Deleting or restoring a payment changes what its invoice and project count as paid. */
+async function afterChange(tx: Tx, ownerId: string, type: EntityType, id: string) {
+  if (type !== "payment") return;
+  const [p] = await tx
+    .select({ invoiceId: s.payments.invoiceId, projectId: s.payments.projectId })
+    .from(s.payments)
+    .where(and(owned(s.payments, ownerId), eq(s.payments.id, id)));
+  if (p) await refreshForPayments(tx, ownerId, [p]);
+}
 
 /**
  * Soft delete with cascade. Deleting a parent stamps the same `deleted_at` on its live children,
@@ -18,6 +35,10 @@ const TABLES = {
   link: s.attachments,
   update: s.projectUpdates,
   checklist: s.checklistItems,
+  payment: s.payments,
+  invoice: s.invoices,
+  expense: s.expenses,
+  retainer: s.retainers,
 } as const;
 
 export const TRASH_DAYS = 30;
@@ -27,6 +48,64 @@ type ParentRef = { type: EntityType; id: string };
 
 async function loadRow(tx: Tx, ownerId: string, type: EntityType, id: string): Promise<Row | null> {
   switch (type) {
+    case "payment": {
+      const [r] = await tx
+        .select({
+          id: s.payments.id,
+          deletedAt: s.payments.deletedAt,
+          gross: s.payments.grossMinor,
+          currency: s.payments.currency,
+          clientId: s.payments.clientId,
+          clientName: s.clients.name,
+        })
+        .from(s.payments)
+        .innerJoin(s.clients, eq(s.clients.id, s.payments.clientId))
+        .where(and(owned(s.payments, ownerId), eq(s.payments.id, id)));
+      return r
+        ? {
+            id: r.id,
+            deletedAt: r.deletedAt,
+            label: paymentLabel(r.gross, r.currency, r.clientName),
+            parent: { type: "client", id: r.clientId },
+          }
+        : null;
+    }
+    case "invoice": {
+      const [r] = await tx
+        .select({
+          id: s.invoices.id,
+          deletedAt: s.invoices.deletedAt,
+          label: s.invoices.number,
+          clientId: s.invoices.clientId,
+        })
+        .from(s.invoices)
+        .where(and(owned(s.invoices, ownerId), eq(s.invoices.id, id)));
+      return r ? { ...r, parent: { type: "client", id: r.clientId } } : null;
+    }
+    case "expense": {
+      const [r] = await tx
+        .select({
+          id: s.expenses.id,
+          deletedAt: s.expenses.deletedAt,
+          label: s.expenses.description,
+          clientId: s.expenses.clientId,
+        })
+        .from(s.expenses)
+        .where(and(owned(s.expenses, ownerId), eq(s.expenses.id, id)));
+      return r ? { ...r, parent: r.clientId ? { type: "client", id: r.clientId } : null } : null;
+    }
+    case "retainer": {
+      const [r] = await tx
+        .select({
+          id: s.retainers.id,
+          deletedAt: s.retainers.deletedAt,
+          label: s.retainers.description,
+          clientId: s.retainers.clientId,
+        })
+        .from(s.retainers)
+        .where(and(owned(s.retainers, ownerId), eq(s.retainers.id, id)));
+      return r ? { ...r, parent: { type: "client", id: r.clientId } } : null;
+    }
     case "client": {
       const [r] = await tx
         .select({ id: s.clients.id, deletedAt: s.clients.deletedAt, label: s.clients.name })
@@ -164,6 +243,15 @@ async function cascade(
         ),
       );
   }
+  if (type === "client") {
+    // Money that belongs to the client goes to Trash with it (and comes back with it).
+    for (const table of [s.payments, s.invoices, s.expenses, s.retainers]) {
+      await tx
+        .update(table)
+        .set({ deletedAt: value })
+        .where(and(owned(table, ownerId), eq(table.clientId, id), sel(table.deletedAt)));
+    }
+  }
   if (type === "project") projectIds = [id];
 
   if (projectIds.length) {
@@ -229,6 +317,7 @@ export async function softDelete(ownerId: string, type: EntityType, id: string) 
     const table = TABLES[type];
     await tx.update(table).set({ deletedAt: now }).where(eq(table.id, id));
     await cascade(tx, ownerId, type, id, "live", now);
+    await afterChange(tx, ownerId, type, id);
     await logActivity(tx, ownerId, {
       entityType: type,
       entityId: id,
@@ -252,6 +341,7 @@ export async function restore(ownerId: string, type: EntityType, id: string) {
     const table = TABLES[type];
     await tx.update(table).set({ deletedAt: null }).where(eq(table.id, id));
     await cascade(tx, ownerId, type, id, row.deletedAt, null);
+    await afterChange(tx, ownerId, type, id);
     await logActivity(tx, ownerId, {
       entityType: type,
       entityId: id,
@@ -310,6 +400,10 @@ export async function purgeExpired(ownerId: string, now = new Date()) {
       "link",
       "note",
       "task",
+      "payment",
+      "expense",
+      "invoice",
+      "retainer",
       "project",
       "client",
     ] as const) {
@@ -339,7 +433,19 @@ export type TrashItem = {
 
 /** Top-level Trash entries; children deleted together with a parent are counted under it. */
 export async function listTrash(ownerId: string): Promise<TrashItem[]> {
-  const [clients, projects, tasks, notes, links, updates, checklists] = await Promise.all([
+  const [
+    clients,
+    projects,
+    tasks,
+    notes,
+    links,
+    updates,
+    checklists,
+    payments,
+    invoices,
+    expenses,
+    retainers,
+  ] = await Promise.all([
     db
       .select({ id: s.clients.id, label: s.clients.name, deletedAt: s.clients.deletedAt })
       .from(s.clients)
@@ -400,6 +506,48 @@ export async function listTrash(ownerId: string): Promise<TrashItem[]> {
       })
       .from(s.checklistItems)
       .where(and(owned(s.checklistItems, ownerId), isNotNull(s.checklistItems.deletedAt))),
+    db
+      .select({
+        id: s.payments.id,
+        gross: s.payments.grossMinor,
+        currency: s.payments.currency,
+        clientName: s.clients.name,
+        deletedAt: s.payments.deletedAt,
+        p1: s.payments.clientId,
+      })
+      .from(s.payments)
+      .innerJoin(s.clients, eq(s.clients.id, s.payments.clientId))
+      .where(and(owned(s.payments, ownerId), isNotNull(s.payments.deletedAt)))
+      .then((rows) =>
+        rows.map((r) => ({ ...r, label: paymentLabel(r.gross, r.currency, r.clientName) })),
+      ),
+    db
+      .select({
+        id: s.invoices.id,
+        label: s.invoices.number,
+        deletedAt: s.invoices.deletedAt,
+        p1: s.invoices.clientId,
+      })
+      .from(s.invoices)
+      .where(and(owned(s.invoices, ownerId), isNotNull(s.invoices.deletedAt))),
+    db
+      .select({
+        id: s.expenses.id,
+        label: s.expenses.description,
+        deletedAt: s.expenses.deletedAt,
+        p1: s.expenses.clientId,
+      })
+      .from(s.expenses)
+      .where(and(owned(s.expenses, ownerId), isNotNull(s.expenses.deletedAt))),
+    db
+      .select({
+        id: s.retainers.id,
+        label: s.retainers.description,
+        deletedAt: s.retainers.deletedAt,
+        p1: s.retainers.clientId,
+      })
+      .from(s.retainers)
+      .where(and(owned(s.retainers, ownerId), isNotNull(s.retainers.deletedAt))),
   ]);
 
   type R = {
@@ -417,6 +565,10 @@ export async function listTrash(ownerId: string): Promise<TrashItem[]> {
     link: links,
     update: updates,
     checklist: checklists,
+    payment: payments,
+    invoice: invoices,
+    expense: expenses,
+    retainer: retainers,
   };
   // Where each child's parent lives, in the same order as the p1/p2 columns above.
   const parentTypes: Record<EntityType, [EntityType?, EntityType?]> = {
@@ -427,6 +579,10 @@ export async function listTrash(ownerId: string): Promise<TrashItem[]> {
     link: ["client", "project"],
     update: ["project"],
     checklist: ["project", "task"],
+    payment: ["client"],
+    invoice: ["client"],
+    expense: ["client"],
+    retainer: ["client"],
   };
   const stamp = new Map<string, number>();
   for (const rows of Object.values(byType)) {
@@ -445,6 +601,10 @@ export async function listTrash(ownerId: string): Promise<TrashItem[]> {
     "link",
     "update",
     "checklist",
+    "payment",
+    "invoice",
+    "expense",
+    "retainer",
   ] as const) {
     for (const r of byType[type]) {
       const [t1, t2] = parentTypes[type];
