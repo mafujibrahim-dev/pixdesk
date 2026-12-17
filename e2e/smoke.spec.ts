@@ -25,7 +25,10 @@ test("an email that is not on the allowlist cannot sign in", async ({ page }) =>
   await page.getByLabel("Email").fill("intruder@example.com");
   await page.getByLabel("Password").fill("not-the-password-123");
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("alert")).toHaveText("Email or password is incorrect.");
+  // Next.js adds its own (empty) role="alert" route announcer, so match the message itself.
+  await expect(
+    page.getByRole("alert").filter({ hasText: "Email or password is incorrect." }),
+  ).toBeVisible();
   await expect(page).toHaveURL(/\/login$/);
 });
 
