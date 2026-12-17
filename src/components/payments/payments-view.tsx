@@ -66,8 +66,10 @@ export function PaymentsView({
     });
     const next = new URLSearchParams(params);
     for (const k of ["new", "client", "project", "invoice"]) next.delete(k);
-    router.replace(`${pathname}${next.size ? `?${next}` : ""}`, { scroll: false });
-  }, [params, pathname, router]);
+    // The browser's own history, not router.replace: right after a navigation from another page,
+    // router.replace can stall Next's router queue, and server actions (the rate lookup) wait behind it.
+    window.history.replaceState(null, "", `${pathname}${next.size ? `?${next}` : ""}`);
+  }, [params, pathname]);
 
   const setFilter = (key: "month" | "client", value: string) => {
     const next = new URLSearchParams(params);

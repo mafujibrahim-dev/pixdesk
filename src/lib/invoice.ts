@@ -1,0 +1,51 @@
+/** Invoice maths: quantities, line amounts, VAT, numbering and "overdue". Pure, all bigint. */
+import { divRound } from "./fx";
+
+/** "1.5" → 1500 (thousandths). Up to 3 decimals, above 0, at most 1,000,000. */
+export function parseQty(input: string): number {
+  const match = /^(\d{1,7})(?:\.(\d{1,3}))?$/.exec(input.trim().replace(/,/g, ""));
+  if (!match) throw new Error(`Not a valid quantity: "${input}"`);
+  const milli = Number(match[1]) * 1000 + Number((match[2] ?? "").padEnd(3, "0"));
+  if (milli <= 0 || milli > 1_000_000_000) throw new Error("Quantity out of range");
+  return milli;
+}
+
+/** 1500 → "1.5" */
+export function formatQty(milli: number): string {
+  const whole = Math.trunc(milli / 1000);
+  const frac = String(milli % 1000)
+    .padStart(3, "0")
+    .replace(/0+$/, "");
+  return frac ? `${whole}.${frac}` : String(whole);
+}
+
+/** Quantity × unit price, rounded half-up to the minor unit. */
+export function lineAmount(qtyMilli: number, unitMinor: bigint): bigint {
+  return divRound(BigInt(qtyMilli) * unitMinor, 1000n);
+}
+
+/** Subtotal of the lines, tax on the subtotal (basis points), and the total. */
+export function invoiceTotals(lines: { qtyMilli: number; unitMinor: bigint }[], taxBp: number) {
+  const subtotal = lines.reduce((sum, l) => sum + lineAmount(l.qtyMilli, l.unitMinor), 0n);
+  const tax = taxBp > 0 ? divRound(subtotal * BigInt(taxBp), 10_000n) : 0n;
+  return { subtotal, tax, total: subtotal + tax };
+}
+
+/** PIX-2027-001: the counter restarts every year; past 999 it just grows. */
+export function invoiceNumber(prefix: string, year: number, n: number): string {
+  return `${prefix}-${year}-${String(n).padStart(3, "0")}`;
+}
+
+/** Overdue is worked out, never stored: sent or part-paid, and due before today (Dhaka day). */
+export function isOverdue(status: string, dueDate: string, today: string): boolean {
+  return (status === "sent" || status === "partially_paid") && dueDate < today;
+}
+
+/** Status shown to the user, with "overdue" folded in. */
+export function displayStatus(status: string, dueDate: string, today: string): string {
+  return isOverdue(status, dueDate, today) ? "overdue" : status;
+}
+
+/** Tabs on the invoice list. */
+export const INVOICE_FILTERS = ["all", "open", "overdue", "draft", "paid", "void"] as const;
+export type InvoiceFilter = (typeof INVOICE_FILTERS)[number];

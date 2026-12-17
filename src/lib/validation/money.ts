@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { isRate, parsePercentBp } from "@/lib/fx";
 import { messages } from "@/lib/i18n";
+import { invoiceTotals, parseQty } from "@/lib/invoice";
 import { parseToMinor } from "@/lib/money";
 import { todayKey } from "@/lib/time";
 import { currency, optAmount, optText, optUrl, optUuid, reqText } from "./common";
@@ -115,3 +116,76 @@ export const paymentInput = z
     }
   });
 export type PaymentInput = z.input<typeof paymentInput>;
+
+/** A line's unit price: may be negative for a discount line. */
+const unitPrice = z
+  .string()
+  .trim()
+  .min(1, e.required)
+  .max(20, e.tooLong)
+  .refine((v) => {
+    try {
+      parseToMinor(v, "USD");
+      return true;
+    } catch {
+      return false;
+    }
+  }, e.amount);
+
+export const invoiceItemInput = z.object({
+  projectId: optUuid,
+  description: reqText(300),
+  qty: z
+    .string()
+    .trim()
+    .min(1, e.required)
+    .refine((v) => {
+      try {
+        parseQty(v);
+        return true;
+      } catch {
+        return false;
+      }
+    }, m.qtyInvalid),
+  unit: unitPrice,
+});
+
+export const invoiceInput = z
+  .object({
+    id: z.uuid().optional(),
+    clientId: z.uuid(m.clientRequired),
+    currency,
+    issueDate: z.iso.date(e.date),
+    dueDate: z.iso.date(e.date),
+    taxLabel: optText(40),
+    taxPercent: percent,
+    paymentProfileId: optUuid,
+    notes: optText(2000),
+    rateToBdt: optRate,
+    rateToReporting: optRate,
+    rateManual: z.boolean().default(false),
+    items: z.array(invoiceItemInput).min(1, m.invoiceNoLines).max(50),
+  })
+  .superRefine((v, ctx) => {
+    if (v.dueDate < v.issueDate) {
+      ctx.addIssue({ code: "custom", path: ["dueDate"], message: m.dueBeforeIssue });
+    }
+    try {
+      const total = invoiceTotals(
+        v.items.map((i) => ({
+          qtyMilli: parseQty(i.qty),
+          unitMinor: parseToMinor(i.unit, v.currency),
+        })),
+        parsePercentBp(v.taxPercent || "0"),
+      ).total;
+      if (total <= 0n) ctx.addIssue({ code: "custom", path: ["items"], message: m.invoiceZero });
+    } catch {
+      // line-level checks report bad numbers
+    }
+  });
+export type InvoiceInput = z.input<typeof invoiceInput>;
+
+export const invoiceStatusInput = z.object({
+  id: z.uuid(),
+  to: z.enum(["sent", "void", "draft"]),
+});

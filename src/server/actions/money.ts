@@ -5,16 +5,20 @@ import { CURRENCIES } from "@/lib/money";
 import {
   businessInput,
   feeProfileInput,
+  invoiceInput,
+  invoiceStatusInput,
   paymentInput,
   paymentProfileInput,
   toggleInput,
   type BusinessInput,
   type FeeProfileInput,
+  type InvoiceInput,
   type PaymentInput,
   type PaymentProfileInput,
 } from "@/lib/validation/money";
 import { action } from "../core";
 import { ratesFor } from "../fx";
+import { copyInvoice, saveInvoice, setInvoiceStatus } from "../invoices";
 import { savePayment } from "../payments";
 import {
   saveBusiness,
@@ -57,4 +61,18 @@ export async function ratesAction(input: z.input<typeof ratesInput>) {
 
 export async function savePaymentAction(input: PaymentInput) {
   return action(paymentInput, input, (v, ownerId) => savePayment(ownerId, v));
+}
+
+export async function saveInvoiceAction(input: InvoiceInput) {
+  return action(invoiceInput, input, (v, ownerId) => saveInvoice(ownerId, v));
+}
+
+export async function setInvoiceStatusAction(input: z.input<typeof invoiceStatusInput>) {
+  return action(invoiceStatusInput, input, (v, ownerId) => setInvoiceStatus(ownerId, v.id, v.to));
+}
+
+const idInput = z.object({ id: z.uuid() });
+
+export async function copyInvoiceAction(input: z.input<typeof idInput>) {
+  return action(idInput, input, (v, ownerId) => copyInvoice(ownerId, v.id));
 }

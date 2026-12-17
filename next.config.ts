@@ -14,6 +14,8 @@ const nextConfig: NextConfig = {
   // The e2e server builds into its own folder so it can run beside `pnpm dev`.
   distDir: process.env.NEXT_DIST_DIR || ".next",
   poweredByHeader: false,
+  // The PDF renderer runs as plain Node code, not bundled.
+  serverExternalPackages: ["@react-pdf/renderer"],
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
   },

@@ -6,6 +6,7 @@ import { localDateKey, todayKey } from "@/lib/time";
 import { db, schema as s } from "./core";
 import { listClients } from "./clients";
 import { followUpsDue, splitMyDay } from "@/lib/day";
+import { overdueInvoices } from "./invoices";
 import { myDayTasks } from "./tasks";
 
 const t = messages.notifications;
@@ -27,7 +28,11 @@ export async function syncNotifications(ownerId: string, now = new Date(), force
   if (!force && syncedAt && now.getTime() - syncedAt.getTime() < SYNC_EVERY_MS) return;
 
   const today = todayKey(now);
-  const [tasks, clients] = await Promise.all([myDayTasks(ownerId, now), listClients(ownerId)]);
+  const [tasks, clients, invoices] = await Promise.all([
+    myDayTasks(ownerId, now),
+    listClients(ownerId),
+    overdueInvoices(ownerId, today),
+  ]);
   const day = splitMyDay(tasks, now);
   const rows: NewNotification[] = [];
 
@@ -71,6 +76,20 @@ export async function syncNotifications(ownerId: string, now = new Date(), force
       entityType: "client",
       entityId: c.id,
       dedupeKey: `follow_up:${c.id}:${c.nextFollowUpAt!.toISOString()}`,
+    });
+  }
+
+  for (const inv of invoices) {
+    rows.push({
+      ownerId,
+      type: "invoice_overdue",
+      title: fill(t.invoiceOverdue, { number: inv.number }),
+      body: inv.clientName,
+      link: `/invoices/${inv.id}`,
+      entityType: "invoice",
+      entityId: inv.id,
+      // Once per due date: a new due date gives a new reminder.
+      dedupeKey: `invoice_overdue:${inv.id}:${inv.dueDate}`,
     });
   }
 

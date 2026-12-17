@@ -41,9 +41,10 @@ export function ClientsView({
       setFormOpen(true);
       const next = new URLSearchParams(params);
       next.delete("new");
-      router.replace(`${pathname}${next.size ? `?${next}` : ""}`, { scroll: false });
+      // Not router.replace: right after a navigation it can stall Next's router queue.
+      window.history.replaceState(null, "", `${pathname}${next.size ? `?${next}` : ""}`);
     }
-  }, [params, pathname, router]);
+  }, [params, pathname]);
 
   const allTags = useMemo(() => [...new Set(clients.flatMap((c) => c.tags))].sort(), [clients]);
   const countries = useMemo(
