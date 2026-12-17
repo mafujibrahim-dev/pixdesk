@@ -41,3 +41,18 @@ export function formatMoney(minor: bigint, currency: Currency): string {
   const frac = (abs % base).toString().padStart(digits, "0");
   return `${negative ? "-" : ""}${SYMBOLS[currency]}${whole}${digits > 0 ? `.${frac}` : ""}`;
 }
+
+/** Minor units as a plain editable amount: 125050n → "1250.50" (no symbol, no commas). */
+export function minorToInput(
+  minor: bigint | string | null | undefined,
+  currency: Currency,
+): string {
+  if (minor === null || minor === undefined || minor === "") return "";
+  const value = BigInt(minor);
+  const digits = MINOR_DIGITS[currency];
+  const base = 10n ** BigInt(digits);
+  const negative = value < 0n;
+  const abs = negative ? -value : value;
+  const frac = (abs % base).toString().padStart(digits, "0");
+  return `${negative ? "-" : ""}${abs / base}${digits && frac !== "0".repeat(digits) ? `.${frac}` : ""}`;
+}

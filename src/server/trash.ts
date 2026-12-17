@@ -128,8 +128,7 @@ async function cascade(
   match: "live" | Date,
   value: Date | null,
 ) {
-  const sel = (col: PgColumn) =>
-    match === "live" ? isNull(col) : eq(col, match);
+  const sel = (col: PgColumn) => (match === "live" ? isNull(col) : eq(col, match));
 
   let projectIds: string[] = [];
   let taskIds: string[] = [];

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatMoney, parseToMinor } from "./money";
+import { formatMoney, minorToInput, parseToMinor } from "./money";
 
 describe("parseToMinor", () => {
   it("parses without float rounding errors", () => {
@@ -25,5 +25,14 @@ describe("formatMoney", () => {
     expect(formatMoney(4000000n, "BDT")).toBe("৳40,000.00");
     expect(formatMoney(-1999n, "USD")).toBe("-$19.99");
     expect(formatMoney(5n, "USD")).toBe("$0.05");
+  });
+});
+
+describe("minorToInput", () => {
+  it("round-trips with parseToMinor", () => {
+    expect(minorToInput(125050n, "USD")).toBe("1250.50");
+    expect(minorToInput("65000", "GBP")).toBe("650");
+    expect(minorToInput(null, "USD")).toBe("");
+    expect(parseToMinor(minorToInput(99n, "BDT"), "BDT")).toBe(99n);
   });
 });
