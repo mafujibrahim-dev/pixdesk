@@ -1,5 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
-import { authenticator } from "otplib";
+import { expect, test } from "@playwright/test";
+import { hasOwnerLogin, NEEDS_LOGIN, signInAsOwner } from "./helpers";
 
 const NAV = [
   ["Dashboard", "/dashboard"],
@@ -29,22 +29,8 @@ test("an email that is not on the allowlist cannot sign in", async ({ page }) =>
   await expect(page).toHaveURL(/\/login$/);
 });
 
-async function signInAsOwner(page: Page) {
-  await page.goto("/login");
-  await page.getByLabel("Email").fill(process.env.ALLOWED_EMAIL!);
-  await page.getByLabel("Password").fill(process.env.E2E_PASSWORD!);
-  await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page).toHaveURL(/\/login\/mfa$/);
-  await page.getByLabel("Code").fill(authenticator.generate(process.env.E2E_TOTP_SECRET!));
-  await page.getByRole("button", { name: "Verify" }).click();
-  await expect(page).toHaveURL(/\/dashboard$/);
-}
-
 test.describe("signed in as the owner", () => {
-  test.skip(
-    !process.env.E2E_PASSWORD || !process.env.E2E_TOTP_SECRET,
-    "Set E2E_PASSWORD and E2E_TOTP_SECRET in .env.test.local to run",
-  );
+  test.skip(!hasOwnerLogin, NEEDS_LOGIN);
 
   test("every sidebar link opens its section", async ({ page, isMobile }) => {
     await signInAsOwner(page);

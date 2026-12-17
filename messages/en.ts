@@ -44,6 +44,8 @@ export const en = {
     mfaTitle: "Two-factor code",
     mfaHelp: "Enter the 6-digit code from your authenticator app.",
     code: "Code",
+    authenticator: "Authenticator",
+    unnamedFactor: "Authenticator {n}",
     verify: "Verify",
     verifying: "Verifying…",
     invalidCode: "That code did not work. Try the next one.",

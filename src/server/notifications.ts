@@ -1,5 +1,5 @@
 import "server-only";
-import { and, desc, eq, isNull, or, sql } from "drizzle-orm";
+import { and, desc, eq, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import { formatTime } from "@/lib/format";
 import { fill, messages } from "@/lib/i18n";
 import { localDateKey, todayKey } from "@/lib/time";
@@ -101,7 +101,7 @@ export type NotificationItem = {
 
 /**
  * Latest reminders. A reminder about a task that is now done counts as read; one about
- * a deleted task or client is hidden.
+ * a task or client in Trash (or deleted for good) is hidden.
  */
 export async function listNotifications(ownerId: string, limit = 20) {
   const n = s.notifications;
@@ -124,8 +124,17 @@ export async function listNotifications(ownerId: string, limit = 20) {
       and(
         eq(n.ownerId, ownerId),
         isNull(n.deletedAt),
-        or(isNull(s.tasks.id), isNull(s.tasks.deletedAt)),
-        or(isNull(s.clients.id), isNull(s.clients.deletedAt)),
+        // Hide reminders whose task or client is in Trash or deleted for good.
+        or(
+          isNull(n.entityType),
+          ne(n.entityType, "task"),
+          and(isNotNull(s.tasks.id), isNull(s.tasks.deletedAt)),
+        ),
+        or(
+          isNull(n.entityType),
+          ne(n.entityType, "client"),
+          and(isNotNull(s.clients.id), isNull(s.clients.deletedAt)),
+        ),
       ),
     )
     .orderBy(desc(n.createdAt))

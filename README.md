@@ -55,6 +55,7 @@ payments with fee and FX breakdown to BDT, and analytics.
    ```bash
    pnpm owner:create
    pnpm db:seed          # optional fake data: 8 clients across UK/US/EU/BD
+   pnpm db:unseed        # later: removes only the fake data, keeps what you added
    ```
 
 7. **Run it**
@@ -63,15 +64,32 @@ payments with fee and FX breakdown to BDT, and analytics.
    ```
    Open http://localhost:3000, sign in, scan the QR code with your authenticator app, and enter the code.
 
+## Using it
+
+- **Ctrl/Cmd+K** searches clients, projects, tasks and notes by any part of the name.
+- **Shortcuts:** `C` new client, `P` new project, `T` task for today, `G` then `D`/`M`/`C`/`P` to
+  jump, `/` search, `?` the list. They're off while you type in a field.
+- **Bell:** reminders for tasks due today (high/urgent flagged red), overdue tasks and follow-ups.
+  They're checked when you open a page (at most every 5 minutes, and right after you change a task or
+  follow-up). Telegram reminders come in Phase 4.
+- **Delete** moves things to Settings → Trash for 30 days, with Undo right after.
+
 ## Tests
 
 ```bash
-pnpm test          # unit tests (time zones, money, allowlist, rate limit)
+pnpm test          # unit tests (time zones, money, recurrence, My Day, search, phone checks…)
 pnpm test:e2e      # browser tests on desktop + mobile
 ```
 
-Signed-in e2e tests need `.env.test.local` with `E2E_PASSWORD` and `E2E_TOTP_SECRET` (the key shown under
-the QR code during 2FA setup). Without them those tests are skipped. Use a dev Supabase project for this.
+The first e2e run needs Playwright's Chromium: `pnpm exec playwright install chromium`.
+
+Signed-in e2e tests (including the Phase 1 acceptance test) need a one-time setup: double-click
+`scripts\setup-e2e.cmd`. It asks for your password and one code from your phone, adds a second
+authenticator named **e2e** to your account, and saves `E2E_PASSWORD` and `E2E_TOTP_SECRET` to
+`.env.test.local` (git-ignored). Anyone with that file can sign in as you, so keep it to this PC;
+`scripts\remove-e2e.cmd` undoes it. When you sign in yourself, the 2FA page then shows an
+**Authenticator** picker: keep your phone's one selected. Without the file, those tests are skipped.
+The acceptance test creates a client and a task named "E2E …" and deletes them for good afterwards.
 
 ## Deployment (Railway)
 

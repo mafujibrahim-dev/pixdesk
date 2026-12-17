@@ -25,7 +25,8 @@ show a plan and wait for "go" before each phase.
 | Fill DB URLs + email      | `pnpm setup:env` (asks interactively, tests the connection)       |
 | Check DB setup            | `pnpm db:check` (read-only; never prints secrets)                 |
 | Create owner + defaults   | `pnpm owner:create`, or double-click `scripts/create-account.cmd` |
-| Fake data                 | `pnpm db:seed` (`--reset` to replace)                             |
+| Fake data                 | `pnpm db:seed` (`--reset` to replace), `pnpm db:unseed` to remove |
+| E2E sign-in (one time)    | double-click `scripts/setup-e2e.cmd` (`remove-e2e.cmd` undoes it) |
 
 ## This machine (Windows)
 
@@ -44,7 +45,11 @@ show a plan and wait for "go" before each phase.
 - `src/app/(app)` signed-in sections; `layout.tsx` calls `requireOwner()`
 - `src/middleware.ts` routes every request by access state (see `src/lib/auth/access.ts`)
 - `src/db/schema.ts` all tables; `drizzle/` migrations (`0001_auth_guard.sql` is hand-written)
-- `src/lib/` time, money, allowlist, rate limit, env, i18n; `messages/en.ts` all UI text
+- `src/lib/` time, money, allowlist, rate limit, env, i18n, phone/countries, duplicates, recurrence,
+  `day.ts` (My Day/pipeline/reminder rules), `search-text.ts`; pure, unit-tested. `messages/en.ts` all UI text
+- `src/server/` server-only data layer: `core.ts` (`action()` wrapper, `live()/owned()` owner scoping,
+  `logActivity`, `UserError`), one module per area, `actions/*` are the "use server" entry points
+- `src/components/` UI by area (`clients/`, `projects/`, `tasks/`, `my-day/`, `shell/`, `ui/`)
 - `scripts/` CLI scripts (own DB client; never import `src/db`, which is server-only)
 
 ## Rules (from the spec — non-negotiable)
@@ -55,6 +60,11 @@ show a plan and wait for "go" before each phase.
 - **FX (Phase 2):** each payment/invoice/expense stores its own rate snapshot; manual override allowed.
 - **Soft delete only:** set `deleted_at`; queries must filter `deleted_at IS NULL`. Trash keeps 30 days.
 - **Activity log:** `summary` in "Entity: Before → After" form.
+- **Server actions** go through `action()` in `src/server/core.ts`: it already calls `revalidatePath`,
+  so clients must not call `router.refresh()` after one (it only adds a slow round trip).
+- **Raw `sql` templates:** never pass a JS `Date` (postgres-js rejects it); use Drizzle operators
+  (`lt`, `gte`, …) or `.toISOString()`. Compare timestamps in SQL, not via JS Dates (µs vs ms).
+- **Demo data** has `is_demo = true`; `db:unseed` removes only that.
 - **UI text:** only in `messages/en.ts`. Empty states always have a CTA.
 
 ## Security decisions
@@ -81,3 +91,9 @@ show a plan and wait for "go" before each phase.
   owner created with verified TOTP, seed loaded (8 clients, 4 projects, 10 tasks). An empty
   `public."PixdeskDB"` starter table exists that isn't ours; left in place (user can delete it).
   Playwright e2e not yet run (needs Chromium download + `.env.test.local`).
+- 2026-12-17 Phase 1 built (1a–1f): clients/pipeline, client page, projects/tasks/checklists/updates/links,
+  repeating tasks, My Day, dashboard, Ctrl+K search (pg_trgm), bell reminders, shortcuts, Trash.
+  Reminders sync on page load (throttled 5 min via `settings.notifications_synced_at`, reset after task/
+  follow-up changes) inside a Suspense'd bell; no cron route until Phase 4 adds a scheduler.
+  E2E signs in with its own TOTP factor named "e2e" (the 2FA page shows a picker when >1 factor).
+  Dev latency to eu-west-1 is ~2–4 s per action from Bangladesh; production should sit near the DB.
