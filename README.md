@@ -5,8 +5,10 @@ payments with fee and FX breakdown to BDT, and analytics.
 
 ## Requirements
 
-- Node.js 20.18+ (22 LTS recommended) and pnpm 10
+- Node.js 20.18+ (developed on 26 LTS) and pnpm 10
 - A Supabase project (free tier is fine). Use a separate project for development.
+
+> **Windows:** if PowerShell says "running scripts is disabled", type `pnpm.cmd` instead of `pnpm`.
 
 ## Local setup
 
@@ -28,21 +30,27 @@ payments with fee and FX breakdown to BDT, and analytics.
    | `ALLOWED_EMAIL`                                             | The only email allowed to sign in                          |
    | `NEXT_PUBLIC_APP_URL`                                       | `http://localhost:3000` locally; your domain in production |
 
+   Shortcut for the three trickiest values: `pnpm setup:env` asks for the Transaction pooler string
+   (as copied, with `[YOUR-PASSWORD]` in it), your database password and your email, fills in both
+   database URLs, and tests the connection before saving.
+
 3. **Configure Supabase Auth** (Dashboard → Authentication):
    - _Sign In / Providers → Email:_ turn **off** "Allow new users to sign up". Keep email provider on.
    - _Multi-Factor:_ make sure **TOTP** is enabled.
-   - _URL Configuration:_ set Site URL to `NEXT_PUBLIC_APP_URL`.
+   - _URL Configuration:_ set Site URL to `NEXT_PUBLIC_APP_URL` (needed in production; optional locally).
 
 4. **Create the database tables**
 
    ```bash
    pnpm db:migrate
+   pnpm db:check         # read-only: connections, tables, RLS, guard, owner
    ```
 
 5. **Turn on the sign-up guard** (Authentication → Hooks → _Before User Created_):
    choose _Postgres_, schema `public`, function `hook_allowlist_signup`.
 
 6. **Create your account and defaults.** You type the password in the terminal; it is never saved.
+   On Windows you can also double-click `scripts\create-account.cmd`, which opens its own window.
 
    ```bash
    pnpm owner:create

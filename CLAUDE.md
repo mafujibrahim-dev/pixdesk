@@ -13,17 +13,30 @@ show a plan and wait for "go" before each phase.
 
 ## Commands
 
-| Task                      | Command                                                       |
-| ------------------------- | ------------------------------------------------------------- |
-| Dev server                | `pnpm dev`                                                    |
-| Unit tests                | `pnpm test`                                                   |
-| E2E tests                 | `pnpm test:e2e` (needs `.env.test.local` for signed-in tests) |
-| Types / lint              | `pnpm typecheck`, `pnpm lint`                                 |
-| New migration from schema | `pnpm db:generate`                                            |
-| Custom SQL migration      | `pnpm drizzle-kit generate --custom --name=<name>`            |
-| Apply migrations          | `pnpm db:migrate`                                             |
-| Create owner + defaults   | `pnpm owner:create`                                           |
-| Fake data                 | `pnpm db:seed` (`--reset` to replace)                         |
+| Task                      | Command                                                           |
+| ------------------------- | ----------------------------------------------------------------- |
+| Dev server                | `pnpm dev`                                                        |
+| Unit tests                | `pnpm test`                                                       |
+| E2E tests                 | `pnpm test:e2e` (needs `.env.test.local` for signed-in tests)     |
+| Types / lint              | `pnpm typecheck`, `pnpm lint`                                     |
+| New migration from schema | `pnpm db:generate`                                                |
+| Custom SQL migration      | `pnpm drizzle-kit generate --custom --name=<name>`                |
+| Apply migrations          | `pnpm db:migrate`                                                 |
+| Fill DB URLs + email      | `pnpm setup:env` (asks interactively, tests the connection)       |
+| Check DB setup            | `pnpm db:check` (read-only; never prints secrets)                 |
+| Create owner + defaults   | `pnpm owner:create`, or double-click `scripts/create-account.cmd` |
+| Fake data                 | `pnpm db:seed` (`--reset` to replace)                             |
+
+## This machine (Windows)
+
+- Node 26 at `C:\Program Files\nodejs`. PowerShell blocks `.ps1`, so the user runs **`pnpm.cmd`**, not `pnpm`.
+- Claude's own shells see a private copy of `%APPDATA%`: global npm installs made there are invisible
+  to the user. Install user-facing tools from the user's terminal. In Claude's shells, prepend
+  `$env:APPDATA\npm;C:\Program Files\nodejs` to PATH.
+- The user can't type into the app's terminal panel. For anything interactive (passwords), launch a
+  separate window with a `.cmd` (see `scripts/create-account.cmd`). Hidden prompts look frozen: show `*`.
+- Next `output: "standalone"` needs symlink rights; it's on only when `BUILD_STANDALONE=1` (Docker).
+- Dev server for the preview pane: `.claude/launch.json` (`pixdesk-dev`, port 3000).
 
 ## Layout
 
@@ -48,8 +61,10 @@ show a plan and wait for "go" before each phase.
 
 - Access = allowlisted email (`ALLOWED_EMAIL`) + verified TOTP + session at `aal2`. Enforced in middleware,
   again in `requireOwner()`, and the login action refuses other emails before calling Supabase.
-- Sign-ups: disabled in Supabase settings **and** guarded by the `hook_allowlist_signup` auth hook
-  (reads `private.app_config.allowed_email`).
+- Sign-ups: disabled in Supabase settings (verified `disable_signup: true`) **and** guarded by the
+  `hook_allowlist_signup` Before User Created hook (enabled; reads `private.app_config.allowed_email`).
+  Tested: the hook does **not** run for `auth.admin.createUser` (service role), so it only guards public
+  sign-up paths. The service role key is therefore as sensitive as the DB password.
 - RLS enabled on every table with `owner_id = auth.uid()` policies (defined in `schema.ts` via `pgPolicy`).
   The anon role has no table grants.
 - **Drizzle connects as the DB owner and bypasses RLS.** Every query must filter by `ownerId` from `requireOwner()`.
@@ -62,3 +77,7 @@ show a plan and wait for "go" before each phase.
   (no dependency on email delivery). Railway hosting. Cloud Supabase dev project (no Docker locally).
   Invoice numbers restart yearly (PIX-2027-001). Tags as `text[]` on clients. Configurable lead sources and
   project statuses are tables; client stage is a fixed enum (analytics depend on it).
+- 2026-12-17 Phase 0 done: Supabase project "Pixdesk" (eu-west-1, free plan). Migrations 0000–0001 applied,
+  owner created with verified TOTP, seed loaded (8 clients, 4 projects, 10 tasks). An empty
+  `public."PixdeskDB"` starter table exists that isn't ours; left in place (user can delete it).
+  Playwright e2e not yet run (needs Chromium download + `.env.test.local`).
