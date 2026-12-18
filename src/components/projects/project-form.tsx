@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -16,8 +16,10 @@ import { Field, Select, Textarea } from "@/components/ui/misc";
 import { fill, messages } from "@/lib/i18n";
 import { CURRENCIES, minorToInput } from "@/lib/money";
 import type { ProjectInput } from "@/lib/validation/project";
+import { listTemplatesAction } from "@/server/actions/templates";
 import { saveProjectAction } from "@/server/actions/work";
 import type { ProjectRow } from "@/server/projects";
+import type { TemplateRow } from "@/server/templates";
 
 const t = messages.projects;
 const f = t.fields;
@@ -102,7 +104,41 @@ function ProjectForm({
     revisionsIncluded: p?.revisionsIncluded ?? 2,
     description: p?.description ?? "",
     sourcePlatform: p?.sourcePlatform ?? "",
+    templateId: "",
   });
+  // New projects can start from a template (loaded when the form opens).
+  const [templates, setTemplates] = useState<TemplateRow[]>([]);
+  useEffect(() => {
+    if (p) return;
+    let live = true;
+    void listTemplatesAction().then((res) => {
+      if (live && res.ok) setTemplates(res.data);
+    });
+    return () => {
+      live = false;
+    };
+  }, [p]);
+  const chosen = templates.find((x) => x.id === v.templateId);
+  const applyTemplate = (templateId: string) => {
+    const tpl = templates.find((x) => x.id === templateId);
+    setV((prev) =>
+      tpl
+        ? {
+            ...prev,
+            templateId,
+            title: prev.title || tpl.name,
+            serviceType: tpl.serviceType ?? "",
+            pricingType: tpl.pricingType,
+            currency: tpl.currency,
+            value: minorToInput(tpl.valueMinor, tpl.currency),
+            hourlyRate: minorToInput(tpl.hourlyRateMinor, tpl.currency),
+            extraRevisionPrice: minorToInput(tpl.extraRevisionPriceMinor, tpl.currency),
+            revisionsIncluded: tpl.revisionsIncluded,
+            description: tpl.description ?? "",
+          }
+        : { ...prev, templateId: "" },
+    );
+  };
   const set = <K extends keyof State>(k: K, value: State[K]) => {
     setV((prev) => ({ ...prev, [k]: value }));
     setErrors((prev) => ({ ...prev, [k]: "" }));
@@ -136,6 +172,34 @@ function ProjectForm({
         <DialogDescription className="sr-only">{p ? t.editTitle : t.newTitle}</DialogDescription>
       </DialogHeader>
       <div className="grid gap-4 sm:grid-cols-2">
+        {!p && templates.length ? (
+          <Field
+            label={messages.templates.fromTemplate}
+            htmlFor={id("template")}
+            className="sm:col-span-2"
+            hint={
+              chosen
+                ? fill(messages.templates.willAdd, {
+                    tasks: chosen.tasks.length,
+                    items: chosen.checklist.length,
+                  })
+                : undefined
+            }
+          >
+            <Select
+              id={id("template")}
+              value={v.templateId}
+              onChange={(e) => applyTemplate(e.target.value)}
+            >
+              <option value="">{messages.templates.noTemplate}</option>
+              {templates.map((x) => (
+                <option key={x.id} value={x.id}>
+                  {x.name}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        ) : null}
         <Field label={f.title} htmlFor={id("title")} error={errors.title} className="sm:col-span-2">
           <Input
             id={id("title")}

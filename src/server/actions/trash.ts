@@ -19,6 +19,7 @@ const ref = z.object({
     "retainer",
     "time",
     "revision",
+    "template",
   ]),
   id: z.uuid(),
 });

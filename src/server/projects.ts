@@ -8,7 +8,9 @@ import { progressPercent, type ProgressCounts } from "@/lib/progress";
 import { amountToMinor } from "@/lib/validation/common";
 import type { projectInput } from "@/lib/validation/project";
 import { comparable, jsonSafe } from "./clients";
+import { todayKey } from "@/lib/time";
 import { db, live, logActivity, schema as s, UserError } from "./core";
+import { applyTemplate } from "./templates";
 
 const p = s.projects;
 
@@ -213,6 +215,9 @@ export async function saveProject(ownerId: string, v: z.output<typeof projectInp
         after: { clientId: v.clientId },
         summary: `${v.title}: ${messages.activity.created}`,
       });
+      if (v.templateId) {
+        await applyTemplate(tx, ownerId, v.templateId, row!.id, v.startDate || todayKey());
+      }
       return row!.id;
     }
     const [before] = await tx

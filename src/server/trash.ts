@@ -59,6 +59,7 @@ const TABLES = {
   retainer: s.retainers,
   time: s.timeEntries,
   revision: s.revisions,
+  template: s.projectTemplates,
 } as const;
 
 export const TRASH_DAYS = 30;
@@ -125,6 +126,17 @@ async function loadRow(tx: Tx, ownerId: string, type: EntityType, id: string): P
         .from(s.retainers)
         .where(and(owned(s.retainers, ownerId), eq(s.retainers.id, id)));
       return r ? { ...r, parent: { type: "client", id: r.clientId } } : null;
+    }
+    case "template": {
+      const [r] = await tx
+        .select({
+          id: s.projectTemplates.id,
+          deletedAt: s.projectTemplates.deletedAt,
+          label: s.projectTemplates.name,
+        })
+        .from(s.projectTemplates)
+        .where(and(owned(s.projectTemplates, ownerId), eq(s.projectTemplates.id, id)));
+      return r ? { ...r, parent: null } : null;
     }
     case "revision": {
       const [r] = await tx
@@ -525,6 +537,7 @@ export async function purgeExpired(ownerId: string, now = new Date()) {
       "task",
       "time",
       "revision",
+      "template",
       "payment",
       "expense",
       "invoice",
@@ -572,6 +585,7 @@ export async function listTrash(ownerId: string): Promise<TrashItem[]> {
     retainers,
     times,
     revisions,
+    templates,
   ] = await Promise.all([
     db
       .select({ id: s.clients.id, label: s.clients.name, deletedAt: s.clients.deletedAt })
@@ -696,6 +710,14 @@ export async function listTrash(ownerId: string): Promise<TrashItem[]> {
       })
       .from(s.revisions)
       .where(and(owned(s.revisions, ownerId), isNotNull(s.revisions.deletedAt))),
+    db
+      .select({
+        id: s.projectTemplates.id,
+        label: s.projectTemplates.name,
+        deletedAt: s.projectTemplates.deletedAt,
+      })
+      .from(s.projectTemplates)
+      .where(and(owned(s.projectTemplates, ownerId), isNotNull(s.projectTemplates.deletedAt))),
   ]);
 
   type R = {
@@ -719,6 +741,7 @@ export async function listTrash(ownerId: string): Promise<TrashItem[]> {
     retainer: retainers,
     time: times,
     revision: revisions,
+    template: templates,
   };
   // Where each child's parent lives, in the same order as the p1/p2 columns above.
   const parentTypes: Record<EntityType, [EntityType?, EntityType?]> = {
@@ -735,6 +758,7 @@ export async function listTrash(ownerId: string): Promise<TrashItem[]> {
     retainer: ["client"],
     time: ["project"],
     revision: ["project"],
+    template: [],
   };
   const stamp = new Map<string, number>();
   for (const rows of Object.values(byType)) {
@@ -759,6 +783,7 @@ export async function listTrash(ownerId: string): Promise<TrashItem[]> {
     "retainer",
     "time",
     "revision",
+    "template",
   ] as const) {
     for (const r of byType[type]) {
       const [t1, t2] = parentTypes[type];

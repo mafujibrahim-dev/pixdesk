@@ -1,4 +1,4 @@
-import { Building2, Percent, Trash2, type LucideIcon } from "lucide-react";
+import { Building2, LayoutTemplate, Percent, Trash2, type LucideIcon } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { messages } from "@/lib/i18n";
@@ -10,6 +10,12 @@ export const metadata: Metadata = { title: t.title };
 const SECTIONS: { href: string; icon: LucideIcon; title: string; body: string }[] = [
   { href: "/settings/business", icon: Building2, title: t.businessTitle, body: t.businessBody },
   { href: "/settings/money", icon: Percent, title: t.moneyTitle, body: t.moneyBody },
+  {
+    href: "/settings/templates",
+    icon: LayoutTemplate,
+    title: messages.templates.title,
+    body: messages.templates.settingsBody,
+  },
   { href: "/settings/trash", icon: Trash2, title: messages.trash.title, body: t.trashBody },
 ];
 

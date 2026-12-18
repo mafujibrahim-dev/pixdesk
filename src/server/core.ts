@@ -38,7 +38,8 @@ export type EntityType =
   | "expense"
   | "retainer"
   | "time"
-  | "revision";
+  | "revision"
+  | "template";
 
 /** Writes one activity-log row. `summary` follows "Entity: Before → After". */
 export async function logActivity(

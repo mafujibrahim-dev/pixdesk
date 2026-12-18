@@ -31,6 +31,8 @@ export const projectInput = z
     extraRevisionPrice: optAmount,
     description: optText(4000),
     sourcePlatform: optText(60),
+    /** New projects only: copy this template's tasks and checklist. */
+    templateId: optUuid,
   })
   .superRefine((v, ctx) => {
     if (v.startDate && v.deadline && v.deadline < v.startDate) {

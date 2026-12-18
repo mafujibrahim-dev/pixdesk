@@ -1,6 +1,6 @@
 "use client";
 
-import { Pencil, Trash2 } from "lucide-react";
+import { LayoutTemplate, Pencil, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
@@ -12,6 +12,7 @@ import { formatDate } from "@/lib/format";
 import { fill, messages } from "@/lib/i18n";
 import { formatMoney } from "@/lib/money";
 import { todayKey } from "@/lib/time";
+import { saveProjectAsTemplateAction } from "@/server/actions/templates";
 import { moveProjectAction } from "@/server/actions/work";
 import type { ProjectRow } from "@/server/projects";
 import { ProjectFormDialog, type ClientOption, type StatusOption } from "./project-form";
@@ -102,6 +103,25 @@ export function ProjectHeader({
           </Select>
           <Button variant="outline" size="sm" onClick={() => setEditing(true)}>
             <Pencil /> {messages.common.edit}
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={pending}
+            onClick={() =>
+              start(async () => {
+                const res = await saveProjectAsTemplateAction({ projectId: p.id });
+                if (!res.ok) return void toast.error(res.error);
+                toast.success(fill(messages.templates.savedAs, { name: res.data.name }), {
+                  action: {
+                    label: messages.templates.openTemplates,
+                    onClick: () => router.push("/settings/templates"),
+                  },
+                });
+              })
+            }
+          >
+            <LayoutTemplate /> {messages.templates.saveAs}
           </Button>
           <Button
             variant="ghost"
