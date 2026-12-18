@@ -26,3 +26,6 @@ e2e/.auth/
 test-results/
 playwright-report/
 blob-report/
+
+# Local backup files (pnpm db:backup, db:restore safety copies)
+/backups/

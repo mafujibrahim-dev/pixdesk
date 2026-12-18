@@ -29,6 +29,8 @@
     "owner:create": "tsx scripts/create-owner.ts",
     "db:seed": "tsx scripts/seed.ts",
     "db:unseed": "tsx scripts/unseed.ts",
+    "db:backup": "tsx scripts/db-restore.ts backup",
+    "db:restore": "tsx scripts/db-restore.ts restore",
     "vault:init": "tsx scripts/vault-key.ts init",
     "vault:rotate": "tsx scripts/vault-key.ts rotate"
   },
@@ -53,6 +55,7 @@
     "countries-and-timezones": "^3.11.0",
     "date-fns": "^4.1.0",
     "drizzle-orm": "^0.44.5",
+    "fflate": "^0.8.4",
     "libphonenumber-js": "^1.13.19",
     "lucide-react": "^0.544.0",
     "next": "^15.5.4",

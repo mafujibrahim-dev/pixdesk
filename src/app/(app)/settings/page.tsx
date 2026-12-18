@@ -1,4 +1,11 @@
-import { Building2, LayoutTemplate, Percent, Trash2, type LucideIcon } from "lucide-react";
+import {
+  Building2,
+  DatabaseBackup,
+  LayoutTemplate,
+  Percent,
+  Trash2,
+  type LucideIcon,
+} from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { messages } from "@/lib/i18n";
@@ -15,6 +22,12 @@ const SECTIONS: { href: string; icon: LucideIcon; title: string; body: string }[
     icon: LayoutTemplate,
     title: messages.templates.title,
     body: messages.templates.settingsBody,
+  },
+  {
+    href: "/settings/data",
+    icon: DatabaseBackup,
+    title: messages.data.title,
+    body: messages.data.settingsBody,
   },
   { href: "/settings/trash", icon: Trash2, title: messages.trash.title, body: t.trashBody },
 ];

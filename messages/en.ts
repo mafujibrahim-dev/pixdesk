@@ -839,6 +839,31 @@ export const en = {
     unreadable: "This value can't be read with the current VAULT_KEY.",
     secretDefault: "secret",
   },
+  data: {
+    title: "Data",
+    settingsBody: "Download everything as CSV or a backup file, and see the daily backups.",
+    exportTitle: "Download your data",
+    csv: "Download CSVs (ZIP)",
+    csvBody:
+      "One spreadsheet per table. Money as decimals with its currency, times in Dhaka. Vault secrets are left out.",
+    json: "Download backup (JSON)",
+    jsonBody:
+      "Every row exactly as stored, vault secrets still encrypted. This is the file a restore uses.",
+    backupsTitle: "Daily backups",
+    backupsBody:
+      "Taken the first time you open PixDesk each day, saved in a private Supabase Storage bucket. The newest 30 are kept.",
+    backupNow: "Back up now",
+    backedUp: "Backup saved",
+    noBackups: "No backups yet. The first one is taken today, or now if you like.",
+    unavailable:
+      "Daily backups need SUPABASE_SERVICE_ROLE_KEY on the server. Downloads above still work.",
+    kinds: { auto: "Daily", manual: "Manual" },
+    rows: "{n} rows",
+    download: "Download",
+    restoreTitle: "Restoring",
+    restoreBody:
+      "Restore runs from your computer, because it replaces data: pnpm db:restore <file>. See the README for the steps.",
+  },
   hourly: {
     rate: "Effective rate",
     perHour: "{amount}/h",

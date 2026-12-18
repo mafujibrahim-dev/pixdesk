@@ -5,6 +5,7 @@ import { formatDate, formatTime } from "@/lib/format";
 import { addDaysKey, hoursText, LONG_RUNNING_SECONDS } from "@/lib/timekeeping";
 import { fill, messages } from "@/lib/i18n";
 import { DEFAULT_WORK_DAYS, localDateKey, todayKey } from "@/lib/time";
+import { dailyBackup } from "./backup";
 import { db, live, schema as s } from "./core";
 import { listClients } from "./clients";
 import { followUpsDue, splitMyDay } from "@/lib/day";
@@ -45,6 +46,8 @@ export async function syncNotifications(ownerId: string, now = new Date(), force
   } catch (err) {
     console.error("expense repeats failed", err);
   }
+  // The daily backup to Storage. Never blocks or breaks the bell; retried on the next sync.
+  void dailyBackup(ownerId, today).catch((err) => console.error("daily backup failed", err));
   const [tasks, clients, invoices, deadlines, longTimers] = await Promise.all([
     myDayTasks(ownerId, now),
     listClients(ownerId),

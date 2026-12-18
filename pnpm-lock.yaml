@@ -68,6 +68,9 @@ importers:
       drizzle-orm:
         specifier: ^0.44.5
         version: 0.44.7(postgres@3.4.11)
+      fflate:
+        specifier: ^0.8.4
+        version: 0.8.4
       libphonenumber-js:
         specifier: ^1.13.19
         version: 1.13.19
