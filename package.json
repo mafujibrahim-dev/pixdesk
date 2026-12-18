@@ -28,7 +28,9 @@
     "setup:env": "tsx scripts/setup-env.ts",
     "owner:create": "tsx scripts/create-owner.ts",
     "db:seed": "tsx scripts/seed.ts",
-    "db:unseed": "tsx scripts/unseed.ts"
+    "db:unseed": "tsx scripts/unseed.ts",
+    "vault:init": "tsx scripts/vault-key.ts init",
+    "vault:rotate": "tsx scripts/vault-key.ts rotate"
   },
   "dependencies": {
     "@date-fns/tz": "^1.4.1",

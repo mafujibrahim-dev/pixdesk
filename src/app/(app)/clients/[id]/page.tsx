@@ -4,6 +4,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ActivityFeed } from "@/components/activity-feed";
 import { ClientHeader } from "@/components/clients/client-header";
+import { VaultPanel } from "@/components/clients/vault-panel";
 import { ClientMoney } from "@/components/money/client-money";
 import { LinksPanel } from "@/components/links-panel";
 import { NotesPanel } from "@/components/notes-panel";
@@ -21,6 +22,7 @@ import { getClient, leadSourceOptions } from "@/server/clients";
 import { clientMoney } from "@/server/money-summary";
 import { listProjects } from "@/server/projects";
 import { listActivity, listLinks, listNotes } from "@/server/related";
+import { listVault, unlockedUntil, vaultReady } from "@/server/vault";
 
 const t = messages.clientPage;
 const f = messages.clients.fields;
@@ -43,13 +45,15 @@ export default async function ClientPage({ params }: Props) {
   const client = await getClient(owner.id, id);
   if (!client) notFound();
 
-  const [notes, links, projects, activity, leadSources, money] = await Promise.all([
+  const [notes, links, projects, activity, leadSources, money, vault, until] = await Promise.all([
     listNotes(owner.id, id),
     listLinks(owner.id, { clientId: id }),
     listProjects(owner.id, { clientId: id }),
     listActivity(owner.id, { clientId: id, limit: 50 }),
     leadSourceOptions(owner.id),
     clientMoney(owner.id, id, todayKey()),
+    listVault(owner.id, id),
+    unlockedUntil(owner.id),
   ]);
 
   const details: [string, React.ReactNode][] = [
@@ -116,6 +120,10 @@ export default async function ClientPage({ params }: Props) {
           <TabsTrigger value="links">
             {t.links} {links.length ? <Badge>{links.length}</Badge> : null}
           </TabsTrigger>
+          <TabsTrigger value="access">
+            {messages.vault.tab}{" "}
+            {vault.length ? <Badge>{vault.filter((v) => !v.revokedOn).length}</Badge> : null}
+          </TabsTrigger>
           <TabsTrigger value="activity">{t.activity}</TabsTrigger>
         </TabsList>
 
@@ -168,6 +176,14 @@ export default async function ClientPage({ params }: Props) {
         </TabsContent>
         <TabsContent value="links">
           <LinksPanel parent={{ clientId: client.id }} links={links} />
+        </TabsContent>
+        <TabsContent value="access">
+          <VaultPanel
+            clientId={client.id}
+            entries={vault}
+            ready={vaultReady()}
+            unlockedUntil={until}
+          />
         </TabsContent>
         <TabsContent value="activity">
           <ActivityFeed items={activity} empty={t.noActivity} />

@@ -20,6 +20,7 @@ const ref = z.object({
     "time",
     "revision",
     "template",
+    "vault",
   ]),
   id: z.uuid(),
 });

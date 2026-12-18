@@ -60,9 +60,13 @@ const TABLES = {
   time: s.timeEntries,
   revision: s.revisions,
   template: s.projectTemplates,
+  vault: s.vaultEntries,
 } as const;
 
 export const TRASH_DAYS = 30;
+
+const vaultLabel = (platform: string) =>
+  messages.vault.platforms[platform as keyof typeof messages.vault.platforms] ?? platform;
 
 type Row = { id: string; deletedAt: Date | null; label: string; parent: ParentRef | null };
 type ParentRef = { type: EntityType; id: string };
@@ -137,6 +141,20 @@ async function loadRow(tx: Tx, ownerId: string, type: EntityType, id: string): P
         .from(s.projectTemplates)
         .where(and(owned(s.projectTemplates, ownerId), eq(s.projectTemplates.id, id)));
       return r ? { ...r, parent: null } : null;
+    }
+    case "vault": {
+      const [r] = await tx
+        .select({
+          id: s.vaultEntries.id,
+          deletedAt: s.vaultEntries.deletedAt,
+          label: s.vaultEntries.platform,
+          clientId: s.vaultEntries.clientId,
+        })
+        .from(s.vaultEntries)
+        .where(and(owned(s.vaultEntries, ownerId), eq(s.vaultEntries.id, id)));
+      return r
+        ? { ...r, label: vaultLabel(r.label), parent: { type: "client", id: r.clientId } }
+        : null;
     }
     case "revision": {
       const [r] = await tx
@@ -310,7 +328,7 @@ async function cascade(
   }
   if (type === "client") {
     // Money that belongs to the client goes to Trash with it (and comes back with it).
-    for (const table of [s.payments, s.invoices, s.expenses, s.retainers]) {
+    for (const table of [s.payments, s.invoices, s.expenses, s.retainers, s.vaultEntries]) {
       await tx
         .update(table)
         .set({ deletedAt: value })
@@ -538,6 +556,7 @@ export async function purgeExpired(ownerId: string, now = new Date()) {
       "time",
       "revision",
       "template",
+      "vault",
       "payment",
       "expense",
       "invoice",
@@ -586,6 +605,7 @@ export async function listTrash(ownerId: string): Promise<TrashItem[]> {
     times,
     revisions,
     templates,
+    vaults,
   ] = await Promise.all([
     db
       .select({ id: s.clients.id, label: s.clients.name, deletedAt: s.clients.deletedAt })
@@ -718,6 +738,16 @@ export async function listTrash(ownerId: string): Promise<TrashItem[]> {
       })
       .from(s.projectTemplates)
       .where(and(owned(s.projectTemplates, ownerId), isNotNull(s.projectTemplates.deletedAt))),
+    db
+      .select({
+        id: s.vaultEntries.id,
+        label: s.vaultEntries.platform,
+        deletedAt: s.vaultEntries.deletedAt,
+        p1: s.vaultEntries.clientId,
+      })
+      .from(s.vaultEntries)
+      .where(and(owned(s.vaultEntries, ownerId), isNotNull(s.vaultEntries.deletedAt)))
+      .then((rows) => rows.map((r) => ({ ...r, label: vaultLabel(r.label) }))),
   ]);
 
   type R = {
@@ -742,6 +772,7 @@ export async function listTrash(ownerId: string): Promise<TrashItem[]> {
     time: times,
     revision: revisions,
     template: templates,
+    vault: vaults,
   };
   // Where each child's parent lives, in the same order as the p1/p2 columns above.
   const parentTypes: Record<EntityType, [EntityType?, EntityType?]> = {
@@ -759,6 +790,7 @@ export async function listTrash(ownerId: string): Promise<TrashItem[]> {
     time: ["project"],
     revision: ["project"],
     template: [],
+    vault: ["client"],
   };
   const stamp = new Map<string, number>();
   for (const rows of Object.values(byType)) {
@@ -784,6 +816,7 @@ export async function listTrash(ownerId: string): Promise<TrashItem[]> {
     "time",
     "revision",
     "template",
+    "vault",
   ] as const) {
     for (const r of byType[type]) {
       const [t1, t2] = parentTypes[type];
