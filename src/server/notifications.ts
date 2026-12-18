@@ -1,9 +1,11 @@
 import "server-only";
-import { and, desc, eq, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
-import { formatTime } from "@/lib/format";
+import { and, desc, eq, isNotNull, isNull, lt, lte, ne, or, sql } from "drizzle-orm";
+import { deadlineReminder } from "@/lib/calendar";
+import { formatDate, formatTime } from "@/lib/format";
+import { addDaysKey, hoursText, LONG_RUNNING_SECONDS } from "@/lib/timekeeping";
 import { fill, messages } from "@/lib/i18n";
-import { localDateKey, todayKey } from "@/lib/time";
-import { db, schema as s } from "./core";
+import { DEFAULT_WORK_DAYS, localDateKey, todayKey } from "@/lib/time";
+import { db, live, schema as s } from "./core";
 import { listClients } from "./clients";
 import { followUpsDue, splitMyDay } from "@/lib/day";
 import { runExpenseRepeats } from "./expenses";
@@ -23,7 +25,7 @@ type NewNotification = typeof s.notifications.$inferInsert;
  */
 export async function syncNotifications(ownerId: string, now = new Date(), force = false) {
   const [settings] = await db
-    .select({ syncedAt: s.settings.notificationsSyncedAt })
+    .select({ syncedAt: s.settings.notificationsSyncedAt, workDays: s.settings.workDays })
     .from(s.settings)
     .where(eq(s.settings.ownerId, ownerId));
   const syncedAt = settings?.syncedAt;
@@ -43,11 +45,14 @@ export async function syncNotifications(ownerId: string, now = new Date(), force
   } catch (err) {
     console.error("expense repeats failed", err);
   }
-  const [tasks, clients, invoices] = await Promise.all([
+  const [tasks, clients, invoices, deadlines, longTimers] = await Promise.all([
     myDayTasks(ownerId, now),
     listClients(ownerId),
     overdueInvoices(ownerId, today),
+    upcomingDeadlines(ownerId, today),
+    longTimersOf(ownerId, now),
   ]);
+  const workDays = settings?.workDays ?? [...DEFAULT_WORK_DAYS];
   const day = splitMyDay(tasks, now);
   const rows: NewNotification[] = [];
 
@@ -120,6 +125,38 @@ export async function syncNotifications(ownerId: string, now = new Date(), force
     });
   }
 
+  for (const d of deadlines) {
+    const r = deadlineReminder(d.id, d.deadline, today, workDays);
+    if (!r) continue;
+    const title =
+      r.kind === "soon" ? t.deadlineSoon : r.kind === "today" ? t.deadlineToday : t.deadlineOverdue;
+    rows.push({
+      ownerId,
+      type: `deadline_${r.kind}`,
+      title: fill(title, { title: d.title }),
+      body: fill(t.deadlineSoonBody, { date: formatDate(d.deadline), client: d.client }),
+      link: `/projects/${d.id}`,
+      entityType: "project",
+      entityId: d.id,
+      dedupeKey: r.key,
+    });
+  }
+  for (const e of longTimers) {
+    rows.push({
+      ownerId,
+      type: "timer_long",
+      title: fill(t.timerLong, {
+        hours: hoursText(Math.floor((now.getTime() - e.startedAt.getTime()) / 1000)),
+        title: e.label ?? messages.tasks.personal,
+      }),
+      body: t.timerLongBody,
+      link: "/time",
+      entityType: "time_entry",
+      entityId: e.id,
+      dedupeKey: `timer_long:${e.id}`,
+    });
+  }
+
   await db.transaction(async (tx) => {
     if (rows.length) {
       await tx
@@ -132,6 +169,47 @@ export async function syncNotifications(ownerId: string, now = new Date(), force
       .values({ ownerId, notificationsSyncedAt: now })
       .onConflictDoUpdate({ target: s.settings.ownerId, set: { notificationsSyncedAt: now } });
   });
+}
+
+/** Open projects with a deadline up to the next 7 days (overdue ones included). */
+async function upcomingDeadlines(ownerId: string, today: string) {
+  const p = s.projects;
+  const rows = await db
+    .select({ id: p.id, title: p.title, deadline: p.deadline, client: s.clients.name })
+    .from(p)
+    .innerJoin(s.clients, eq(s.clients.id, p.clientId))
+    .leftJoin(s.projectStatuses, eq(s.projectStatuses.id, p.statusId))
+    .where(
+      and(
+        live(p, ownerId),
+        live(s.clients, ownerId),
+        isNotNull(p.deadline),
+        lte(p.deadline, addDaysKey(today, 7)),
+        sql`coalesce(${s.projectStatuses.isClosed}, false) = false`,
+      ),
+    );
+  return rows.map((r) => ({ ...r, deadline: r.deadline! }));
+}
+
+/** Timers still running after LONG_RUNNING_SECONDS. */
+async function longTimersOf(ownerId: string, now: Date) {
+  const e = s.timeEntries;
+  return db
+    .select({
+      id: e.id,
+      startedAt: e.startedAt,
+      label: sql<string | null>`coalesce(${s.tasks.title}, ${s.projects.title})`,
+    })
+    .from(e)
+    .leftJoin(s.tasks, eq(s.tasks.id, e.taskId))
+    .leftJoin(s.projects, eq(s.projects.id, e.projectId))
+    .where(
+      and(
+        live(e, ownerId),
+        isNull(e.endedAt),
+        lt(e.startedAt, new Date(now.getTime() - LONG_RUNNING_SECONDS * 1000)),
+      ),
+    );
 }
 
 export type NotificationItem = {
@@ -161,11 +239,14 @@ export async function listNotifications(ownerId: string, limit = 20) {
       createdAt: n.createdAt,
       readAt: n.readAt,
       taskStatus: s.tasks.status,
+      timerEnded: s.timeEntries.endedAt,
       priority: s.tasks.priority,
     })
     .from(n)
     .leftJoin(s.tasks, and(eq(n.entityType, "task"), eq(s.tasks.id, n.entityId)))
     .leftJoin(s.clients, and(eq(n.entityType, "client"), eq(s.clients.id, n.entityId)))
+    .leftJoin(s.projects, and(eq(n.entityType, "project"), eq(s.projects.id, n.entityId)))
+    .leftJoin(s.timeEntries, and(eq(n.entityType, "time_entry"), eq(s.timeEntries.id, n.entityId)))
     .where(
       and(
         eq(n.ownerId, ownerId),
@@ -181,6 +262,11 @@ export async function listNotifications(ownerId: string, limit = 20) {
           ne(n.entityType, "client"),
           and(isNotNull(s.clients.id), isNull(s.clients.deletedAt)),
         ),
+        or(
+          isNull(n.entityType),
+          ne(n.entityType, "project"),
+          and(isNotNull(s.projects.id), isNull(s.projects.deletedAt)),
+        ),
       ),
     )
     .orderBy(desc(n.createdAt))
@@ -193,7 +279,8 @@ export async function listNotifications(ownerId: string, limit = 20) {
     body: r.body,
     link: r.link,
     createdAt: r.createdAt,
-    unread: r.readAt === null && r.taskStatus !== "done",
+    // A timer warning counts as read once that timer is stopped.
+    unread: r.readAt === null && r.taskStatus !== "done" && r.timerEnded === null,
     important: r.priority === "high" || r.priority === "urgent",
   }));
   return { items, unread: items.filter((i) => i.unread).length };

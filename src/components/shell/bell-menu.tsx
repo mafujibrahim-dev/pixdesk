@@ -1,6 +1,14 @@
 "use client";
 
-import { AlertTriangle, Bell, CalendarClock, CheckCheck, UserRound } from "lucide-react";
+import {
+  AlertTriangle,
+  Bell,
+  CalendarClock,
+  CheckCheck,
+  Flag,
+  Timer,
+  UserRound,
+} from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useOptimistic, useTransition } from "react";
 import { toast } from "sonner";
@@ -92,7 +100,11 @@ export function BellMenu({ items, unread }: { items: NotificationItem[]; unread:
                   ? UserRound
                   : n.type === "task_overdue"
                     ? AlertTriangle
-                    : CalendarClock;
+                    : n.type.startsWith("deadline_")
+                      ? Flag
+                      : n.type === "timer_long"
+                        ? Timer
+                        : CalendarClock;
               return (
                 <DropdownMenuItem
                   key={n.id}
@@ -102,7 +114,10 @@ export function BellMenu({ items, unread }: { items: NotificationItem[]; unread:
                   <Icon
                     className={cn(
                       "mt-0.5 size-4 shrink-0",
-                      n.type === "task_overdue" || n.important
+                      n.type === "task_overdue" ||
+                        n.type === "deadline_today" ||
+                        n.type === "deadline_overdue" ||
+                        n.important
                         ? "text-red-600 dark:text-red-400"
                         : "text-muted-foreground",
                     )}

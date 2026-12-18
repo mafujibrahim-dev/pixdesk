@@ -43,11 +43,15 @@ export async function addLinkAction(input: z.input<typeof linkInput>) {
 }
 
 export async function saveProjectAction(input: ProjectInput) {
-  return action(projectInput, input, (v, ownerId) => saveProject(ownerId, v));
+  return action(projectInput, input, (v, ownerId) =>
+    withReminderCheck(ownerId, saveProject(ownerId, v)),
+  );
 }
 
 export async function moveProjectAction(input: z.input<typeof moveProjectInput>) {
-  return action(moveProjectInput, input, (v, ownerId) => moveProject(ownerId, v));
+  return action(moveProjectInput, input, (v, ownerId) =>
+    withReminderCheck(ownerId, moveProject(ownerId, v)),
+  );
 }
 
 export async function addUpdateAction(input: z.input<typeof updateInput>) {
