@@ -7,7 +7,7 @@ export const NEEDS_LOGIN = "Run scripts/setup-e2e.cmd once to let the tests sign
 let lastCode = "";
 
 /** A fresh code: Supabase rejects a code that was already used, so wait for the next one. */
-async function freshCode(secret: string): Promise<string> {
+export async function freshCode(secret: string): Promise<string> {
   let code = authenticator.generate(secret);
   if (code === lastCode) {
     await new Promise((r) => setTimeout(r, (authenticator.timeRemaining() + 1) * 1000));

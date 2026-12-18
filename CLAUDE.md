@@ -13,20 +13,22 @@ show a plan and wait for "go" before each phase.
 
 ## Commands
 
-| Task                      | Command                                                           |
-| ------------------------- | ----------------------------------------------------------------- |
-| Dev server                | `pnpm dev`                                                        |
-| Unit tests                | `pnpm test`                                                       |
-| E2E tests                 | `pnpm test:e2e` (needs `.env.test.local` for signed-in tests)     |
-| Types / lint              | `pnpm typecheck`, `pnpm lint`                                     |
-| New migration from schema | `pnpm db:generate`                                                |
-| Custom SQL migration      | `pnpm drizzle-kit generate --custom --name=<name>`                |
-| Apply migrations          | `pnpm db:migrate`                                                 |
-| Fill DB URLs + email      | `pnpm setup:env` (asks interactively, tests the connection)       |
-| Check DB setup            | `pnpm db:check` (read-only; never prints secrets)                 |
-| Create owner + defaults   | `pnpm owner:create`, or double-click `scripts/create-account.cmd` |
-| Fake data                 | `pnpm db:seed` (`--reset` to replace), `pnpm db:unseed` to remove |
-| E2E sign-in (one time)    | double-click `scripts/setup-e2e.cmd` (`remove-e2e.cmd` undoes it) |
+| Task                      | Command                                                             |
+| ------------------------- | ------------------------------------------------------------------- |
+| Dev server                | `pnpm dev`                                                          |
+| Unit tests                | `pnpm test`                                                         |
+| E2E tests                 | `pnpm test:e2e` (needs `.env.test.local` for signed-in tests)       |
+| Types / lint              | `pnpm typecheck`, `pnpm lint`                                       |
+| New migration from schema | `pnpm db:generate`                                                  |
+| Custom SQL migration      | `pnpm drizzle-kit generate --custom --name=<name>`                  |
+| Apply migrations          | `pnpm db:migrate`                                                   |
+| Fill DB URLs + email      | `pnpm setup:env` (asks interactively, tests the connection)         |
+| Check DB setup            | `pnpm db:check` (read-only; never prints secrets)                   |
+| Create owner + defaults   | `pnpm owner:create`, or double-click `scripts/create-account.cmd`   |
+| Fake data                 | `pnpm db:seed` (`--reset` to replace), `pnpm db:unseed` to remove   |
+| E2E sign-in (one time)    | double-click `scripts/setup-e2e.cmd` (`remove-e2e.cmd` undoes it)   |
+| Vault key                 | `pnpm vault:init` (adds VAULT_KEY, never prints it), `vault:rotate` |
+| Local backup / restore    | `pnpm db:backup`, `pnpm db:restore <file> [--dry-run\|--replace]`   |
 
 ## This machine (Windows)
 
@@ -47,7 +49,10 @@ show a plan and wait for "go" before each phase.
 - `src/db/schema.ts` all tables; `drizzle/` migrations (`0001_auth_guard.sql` is hand-written)
 - `src/lib/` time, money, allowlist, rate limit, env, i18n, phone/countries, duplicates, recurrence,
   `day.ts` (My Day/pipeline/reminder rules), `search-text.ts`, `fx.ts` (rates, fees, settle),
-  `invoice.ts`, `recurring.ts` (monthly runs), `analytics.ts`; pure, unit-tested. `messages/en.ts` all UI text
+  `invoice.ts`, `recurring.ts` (monthly runs), `analytics.ts`, `timekeeping.ts`, `hourly.ts`,
+  `revisions.ts`, `templates.ts`, `calendar.ts` (ranges, deadline reminder rule), `vault-crypto.ts`
+  (AES-256-GCM, unlock cookie), `backup-format.ts` (table order, CSV rules); pure, unit-tested.
+  `messages/en.ts` all UI text
 - Invoice PDFs: `src/server/invoice-pdf.tsx` (@react-pdf, in `serverExternalPackages`). Fonts in
   `assets/fonts` (Noto Sans Bengali for ৳; the Dockerfile copies `assets/`). Bangla conjuncts render
   imperfectly in react-pdf: keep invoice text English.
@@ -55,6 +60,7 @@ show a plan and wait for "go" before each phase.
   `logActivity`, `UserError`), one module per area, `actions/*` are the "use server" entry points
 - `src/components/` UI by area (`clients/`, `projects/`, `tasks/`, `my-day/`, `shell/`, `ui/`)
 - `scripts/` CLI scripts (own DB client; never import `src/db`, which is server-only)
+- `e2e/phase{1,2,3}.spec.ts` acceptance tests; each makes its own "E2E …" client and purges it
 
 ## Rules (from the spec — non-negotiable)
 
@@ -81,6 +87,11 @@ show a plan and wait for "go" before each phase.
 - **Raw `sql` templates:** never pass a JS `Date` (postgres-js rejects it); use Drizzle operators
   (`lt`, `gte`, …) or `.toISOString()`. Compare timestamps in SQL, not via JS Dates (µs vs ms).
 - **Demo data** has `is_demo = true`; `db:unseed` removes only that.
+- **Vault:** secrets/notes only ever stored as `v<version>.<nonce>.<ct>` with AAD `<entry id>:<field>`.
+  Never log, return or revalidate a plaintext value; reveal is a read-only action needing the
+  unlock cookie (fresh TOTP, 5 min). Never print `VAULT_KEY`.
+- **Backups:** a new owner-scoped table must be added to `BACKUP_TABLES` (parents first); a unit
+  test fails otherwise. Daily backup claims `settings.backup_taken_on` by compare-and-set.
 - **UI text:** only in `messages/en.ts`. Empty states always have a CTA.
 
 ## Security decisions
@@ -119,3 +130,11 @@ show a plan and wait for "go" before each phase.
   invoice. No invoice email (download + Mark sent). The owner made a real invoice for demo client
   Hannah Lopez while testing, so `db:unseed` now refuses when real money hangs off demo clients;
   demo money for existing seeds via `db:seed --money`.
+- 2026-12-18 Phase 3 built (3a–3g): time tracking (one running timer, DB-backed), effective hourly
+  rate + capacity + bill time (exact minutes, appends to the client's draft), revisions (extra ones
+  billable), project templates (3 editable starters, due dates in work days), calendar + deadline and
+  forgotten-timer reminders, access vault (AES-256-GCM in app, `VAULT_KEY` env, TOTP unlock via
+  Supabase `challengeAndVerify`, signed httpOnly cookie), CSV/JSON export, daily gzipped backup to the
+  private Storage bucket `backups` (newest 30, from the page-load sync), `db:backup`/`db:restore`
+  (json_populate_recordset, value check in a transaction). New dependency: fflate. All 6 desktop e2e
+  tests pass. The owner must keep `VAULT_KEY` in a password manager and Railway.
