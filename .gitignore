@@ -29,3 +29,8 @@ blob-report/
 
 # Local backup files (pnpm db:backup, db:restore safety copies)
 /backups/
+
+# Personal files dropped into the project folder (never commit)
+/Toggl_*.csv
+/toggl_*.zip
+/*.pdf
