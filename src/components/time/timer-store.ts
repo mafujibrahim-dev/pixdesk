@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { fill, messages } from "@/lib/i18n";
 import { formatDuration } from "@/lib/timekeeping";
@@ -31,16 +31,30 @@ export function useRunningTimer(): RunningTimer | null {
   );
 }
 
-/** Seconds since `startedAt`, ticking every second. */
+/** One shared clock (whole seconds) for every ticking timer on the page. */
+const clockListeners = new Set<() => void>();
+let clockId: ReturnType<typeof setInterval> | null = null;
+function subscribeClock(l: () => void) {
+  clockListeners.add(l);
+  clockId ??= setInterval(() => clockListeners.forEach((f) => f()), 1000);
+  return () => {
+    clockListeners.delete(l);
+    if (!clockListeners.size && clockId) {
+      clearInterval(clockId);
+      clockId = null;
+    }
+  };
+}
+const nowSeconds = () => Math.floor(Date.now() / 1000);
+
+/**
+ * Seconds since `startedAt`, ticking every second. Reads 0 while hydrating (the server's clock
+ * isn't the browser's), then the real value.
+ */
 export function useElapsed(startedAt: string | null): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!startedAt) return;
-    setNow(Date.now());
-    const id = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, [startedAt]);
-  return startedAt ? Math.max(0, Math.floor((now - Date.parse(startedAt)) / 1000)) : 0;
+  const now = useSyncExternalStore(subscribeClock, nowSeconds, () => 0);
+  if (!startedAt || now === 0) return 0;
+  return Math.max(0, now - Math.floor(Date.parse(startedAt) / 1000));
 }
 
 const t = messages.time;

@@ -7,6 +7,7 @@ import { LinksPanel } from "@/components/links-panel";
 import { ProjectHeader } from "@/components/projects/project-header";
 import { ProjectTasks } from "@/components/projects/project-tasks";
 import { UpdatesPanel } from "@/components/projects/updates-panel";
+import { RevisionsPanel } from "@/components/projects/revisions-panel";
 import { BillTimeButton, ProjectRate } from "@/components/time/project-rate";
 import { ProjectTime } from "@/components/time/project-time";
 import { Checklist, type ChecklistItem } from "@/components/tasks/checklist";
@@ -19,6 +20,7 @@ import { getProject, listUpdates, projectOptions, statusOptions } from "@/server
 import { listActivity, listLinks } from "@/server/related";
 import { checklistFor, tasksForProject } from "@/server/tasks";
 import { projectHourly } from "@/server/hourly";
+import { listRevisions } from "@/server/revisions";
 import { projectTime, timeByProject, timeTargets } from "@/server/time";
 import { todayKey } from "@/lib/time";
 import { formatDuration } from "@/lib/timekeeping";
@@ -67,7 +69,10 @@ export default async function ProjectPage({ params }: Props) {
     timeTargets(owner.id),
   ]);
   const totals = timeTotals.get(id) ?? { total: 0, billable: 0, unbilled: 0 };
-  const hourly = await projectHourly(owner.id, project, totals.total);
+  const [hourly, revisions] = await Promise.all([
+    projectHourly(owner.id, project, totals.total),
+    listRevisions(owner.id, id, project.revisionsIncluded),
+  ]);
 
   const byTask: Record<string, ChecklistItem[]> = {};
   const projectItems: ChecklistItem[] = [];
@@ -75,7 +80,6 @@ export default async function ProjectPage({ params }: Props) {
     if (i.taskId) (byTask[i.taskId] ??= []).push(i);
     else projectItems.push(i);
   }
-  const revisionsUsed = updates.filter((u) => u.type === "revision_request").length;
   const openTasks = tasks.filter((x) => x.status !== "done").length;
 
   return (
@@ -90,7 +94,7 @@ export default async function ProjectPage({ params }: Props) {
         project={project}
         statuses={statuses}
         clients={clients}
-        revisionsUsed={revisionsUsed}
+        revisionsUsed={revisions.status.used}
       />
 
       <Tabs defaultValue="tasks">
@@ -112,6 +116,14 @@ export default async function ProjectPage({ params }: Props) {
           <TabsTrigger value="links">
             {t.links} {links.length ? <Badge>{links.length}</Badge> : null}
           </TabsTrigger>
+          <TabsTrigger value="revisions">
+            {messages.revisions.title}{" "}
+            {revisions.status.used || revisions.status.included ? (
+              <Badge tone={revisions.status.over ? "amber" : "default"}>
+                {revisions.status.used}/{revisions.status.included}
+              </Badge>
+            ) : null}
+          </TabsTrigger>
           <TabsTrigger value="time">
             {messages.time.title}{" "}
             {totals.total ? <Badge>{formatDuration(totals.total)}</Badge> : null}
@@ -127,10 +139,18 @@ export default async function ProjectPage({ params }: Props) {
           </div>
         </TabsContent>
         <TabsContent value="updates">
-          <UpdatesPanel projectId={id} updates={updates} />
+          <UpdatesPanel projectId={id} updates={updates} today={todayKey()} />
         </TabsContent>
         <TabsContent value="links">
           <LinksPanel parent={{ projectId: id }} links={links} />
+        </TabsContent>
+        <TabsContent value="revisions">
+          <RevisionsPanel
+            project={project}
+            revisions={revisions.list}
+            status={revisions.status}
+            today={todayKey()}
+          />
         </TabsContent>
         <TabsContent value="time">
           <ProjectTime

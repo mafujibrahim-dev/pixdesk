@@ -27,6 +27,8 @@ export const projectInput = z
     deadline: optDate,
     paymentDueDate: optDate,
     revisionsIncluded: z.coerce.number().int().min(0).max(99).default(0),
+    /** Price of each revision past the included ones (project currency); empty = ask when billing. */
+    extraRevisionPrice: optAmount,
     description: optText(4000),
     sourcePlatform: optText(60),
   })
@@ -88,3 +90,19 @@ export const updateInput = z.object({
 export const checklistAddInput = z
   .object({ projectId: optUuid, taskId: optUuid, text: reqText(300) })
   .refine((v) => Boolean(v.projectId) !== Boolean(v.taskId), messages.errors.invalid);
+
+export const revisionInput = z.object({
+  id: z.uuid().optional(),
+  projectId: z.uuid(),
+  requestedOn: z.iso.date(messages.errors.date),
+  description: reqText(500),
+  countsAgainstIncluded: z.boolean().default(true),
+});
+export type RevisionInput = z.input<typeof revisionInput>;
+
+export const billRevisionInput = z.object({
+  id: z.uuid(),
+  /** Price in the project's currency; saved to the project when it has none yet. */
+  price: optAmount,
+});
+export type BillRevisionInput = z.input<typeof billRevisionInput>;

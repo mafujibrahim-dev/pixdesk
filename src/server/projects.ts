@@ -30,6 +30,7 @@ export type ProjectRow = {
   deadline: string | null;
   paymentDueDate: string | null;
   revisionsIncluded: number;
+  extraRevisionPriceMinor: string | null;
   description: string | null;
   sourcePlatform: string | null;
   sortOrder: number;
@@ -58,6 +59,7 @@ const columns = {
   deadline: p.deadline,
   paymentDueDate: p.paymentDueDate,
   revisionsIncluded: p.revisionsIncluded,
+  extraRevisionPriceMinor: p.extraRevisionPriceMinor,
   description: p.description,
   sourcePlatform: p.sourcePlatform,
   sortOrder: p.sortOrder,
@@ -132,6 +134,8 @@ async function query(ownerId: string, where?: SQL) {
       statusClosed: r.statusClosed ?? false,
       valueMinor: r.valueMinor === null ? null : String(r.valueMinor),
       hourlyRateMinor: r.hourlyRateMinor === null ? null : String(r.hourlyRateMinor),
+      extraRevisionPriceMinor:
+        r.extraRevisionPriceMinor === null ? null : String(r.extraRevisionPriceMinor),
       currency: r.currency as Currency,
       counts: c,
       progress: progressPercent(c),
@@ -191,6 +195,7 @@ export async function saveProject(ownerId: string, v: z.output<typeof projectInp
     deadline: v.deadline || null,
     paymentDueDate: v.paymentDueDate || null,
     revisionsIncluded: v.revisionsIncluded,
+    extraRevisionPriceMinor: amountToMinor(v.extraRevisionPrice, v.currency),
     description: v.description || null,
     sourcePlatform: v.sourcePlatform || null,
   };

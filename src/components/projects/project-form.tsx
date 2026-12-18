@@ -13,7 +13,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Field, Select, Textarea } from "@/components/ui/misc";
-import { messages } from "@/lib/i18n";
+import { fill, messages } from "@/lib/i18n";
 import { CURRENCIES, minorToInput } from "@/lib/money";
 import type { ProjectInput } from "@/lib/validation/project";
 import { saveProjectAction } from "@/server/actions/work";
@@ -93,6 +93,7 @@ function ProjectForm({
     pricingType: p?.pricingType ?? "fixed",
     value: p ? minorToInput(p.valueMinor, p.currency) : "",
     hourlyRate: p ? minorToInput(p.hourlyRateMinor, p.currency) : "",
+    extraRevisionPrice: p ? minorToInput(p.extraRevisionPriceMinor, p.currency) : "",
     currency: p?.currency ?? "USD",
     statusId: p ? (p.statusId ?? "") : (statuses.find((s) => !s.isClosed)?.id ?? ""),
     startDate: p?.startDate ?? "",
@@ -272,6 +273,19 @@ function ProjectForm({
             max={99}
             value={v.revisionsIncluded}
             onChange={(e) => set("revisionsIncluded", Number(e.target.value))}
+          />
+        </Field>
+        <Field
+          label={fill(f.extraRevisionPrice, { currency: v.currency })}
+          htmlFor={id("extra-rev")}
+          error={errors.extraRevisionPrice}
+          hint={f.extraRevisionPriceHint}
+        >
+          <Input
+            id={id("extra-rev")}
+            inputMode="decimal"
+            value={v.extraRevisionPrice}
+            onChange={(e) => set("extraRevisionPrice", e.target.value)}
           />
         </Field>
         <Field label={f.description} htmlFor={id("description")} className="sm:col-span-2">

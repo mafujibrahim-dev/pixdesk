@@ -10,6 +10,7 @@ import { truncate } from "@/lib/activity-summary";
 import { formatDateTime } from "@/lib/format";
 import { messages } from "@/lib/i18n";
 import { addUpdateAction } from "@/server/actions/work";
+import { RevisionDialog } from "./revisions-panel";
 
 const t = messages.projects;
 type UpdateType = keyof typeof t.updateTypes;
@@ -18,10 +19,14 @@ const TONE = { update: "slate", client_feedback: "blue", revision_request: "ambe
 export function UpdatesPanel({
   projectId,
   updates,
+  today,
 }: {
   projectId: string;
   updates: { id: string; body: string; type: UpdateType; createdAt: Date }[];
+  today: string;
 }) {
+  /** A revision request just posted: offer to log it as a revision too. */
+  const [asRevision, setAsRevision] = useState<string | null>(null);
   const remove = useDelete();
   const [body, setBody] = useState("");
   const [type, setType] = useState<UpdateType>("update");
@@ -32,7 +37,15 @@ export function UpdatesPanel({
       const res = await addUpdateAction({ projectId, body, type });
       if (!res.ok) return void toast.error(res.fieldErrors?.body ?? res.error);
       setBody("");
-      toast.success(t.updateAdded);
+      if (type === "revision_request") {
+        const text = body.trim();
+        toast.success(t.updateAdded, {
+          duration: 10_000,
+          action: { label: messages.revisions.logFromUpdate, onClick: () => setAsRevision(text) },
+        });
+      } else {
+        toast.success(t.updateAdded);
+      }
     });
 
   return (
@@ -96,6 +109,13 @@ export function UpdatesPanel({
           ))}
         </ol>
       )}
+      <RevisionDialog
+        open={asRevision !== null}
+        onOpenChange={(o) => !o && setAsRevision(null)}
+        projectId={projectId}
+        initialDescription={asRevision ?? ""}
+        today={today}
+      />
     </div>
   );
 }

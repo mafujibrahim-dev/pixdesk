@@ -18,6 +18,7 @@ const ref = z.object({
     "expense",
     "retainer",
     "time",
+    "revision",
   ]),
   id: z.uuid(),
 });
