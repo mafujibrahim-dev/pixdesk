@@ -3,6 +3,7 @@ import {
   FileWarning,
   FolderKanban,
   LayoutDashboard,
+  Timer,
   Trophy,
   Users,
   Wallet,
@@ -27,6 +28,8 @@ import { todayKey } from "@/lib/time";
 import { loadDashboard } from "@/server/dashboard";
 import { dashboardMoney } from "@/server/money-summary";
 import { projectOptions } from "@/server/projects";
+import { billableThisWeek } from "@/server/time";
+import { formatDuration } from "@/lib/timekeeping";
 
 const t = messages.dashboard;
 
@@ -35,10 +38,11 @@ export const metadata: Metadata = { title: t.title };
 export default async function DashboardPage() {
   const owner = await requireOwner();
   const now = new Date();
-  const [d, options, money] = await Promise.all([
+  const [d, options, money, billableSeconds] = await Promise.all([
     loadDashboard(owner.id, now),
     projectOptions(owner.id),
     dashboardMoney(owner.id, todayKey(now)),
+    billableThisWeek(owner.id, now),
   ]);
 
   if (!d.hasClients) {
@@ -107,7 +111,7 @@ export default async function DashboardPage() {
         ))}
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="grid gap-3 sm:grid-cols-3">
         <Link
           href="/invoices?status=open"
           className="bg-card hover:bg-muted/40 rounded-xl border p-4 transition-colors"
@@ -146,6 +150,21 @@ export default async function DashboardPage() {
             {money.received.count
               ? fill(t.receivedNet, { amount: formatMoney(BigInt(money.received.netBdt), "BDT") })
               : t.receivedNone}
+          </div>
+        </Link>
+        <Link
+          href="/time"
+          className="bg-card hover:bg-muted/40 rounded-xl border p-4 transition-colors"
+        >
+          <div className="text-muted-foreground flex items-center justify-between text-sm">
+            {t.billableWeek}
+            <Timer className="size-4" aria-hidden />
+          </div>
+          <div className="mt-2 font-mono text-2xl font-semibold tabular-nums">
+            {billableSeconds ? formatDuration(billableSeconds) : "—"}
+          </div>
+          <div className="text-muted-foreground mt-1 text-xs">
+            {billableSeconds ? t.openTime : t.billableWeekNone}
           </div>
         </Link>
       </div>

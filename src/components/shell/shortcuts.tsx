@@ -10,7 +10,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { messages } from "@/lib/i18n";
-import { isTyping, OPEN_SHORTCUTS, openSearch, QUICK_LINKS } from "./shell-events";
+import { isTyping, OPEN_SHORTCUTS, openSearch, QUICK_LINKS, toggleTimer } from "./shell-events";
 
 const t = messages.shortcuts;
 
@@ -29,6 +29,7 @@ const LIST: [string[], string][] = [
   [["P"], t.newProject],
   [["T"], t.newTask],
   [["$"], t.logPayment],
+  [["S"], t.timer],
   [["G", "D"], t.goDashboard],
   [["G", "M"], t.goMyDay],
   [["G", "C"], t.goClients],
@@ -63,6 +64,9 @@ export function Shortcuts() {
       if (e.key === "?") {
         e.preventDefault();
         setOpen(true);
+      } else if (key === "s") {
+        e.preventDefault();
+        toggleTimer();
       } else if (key === "/") {
         e.preventDefault();
         openSearch();

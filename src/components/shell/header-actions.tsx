@@ -8,6 +8,7 @@ import {
   Plus,
   Receipt,
   Search,
+  Timer,
   UserPlus,
   Wallet,
 } from "lucide-react";
@@ -83,6 +84,11 @@ export function QuickAddMenu() {
         <DropdownMenuItem asChild>
           <Link href={QUICK_LINKS.newExpense}>
             <Receipt /> {t.newExpense}
+          </Link>
+        </DropdownMenuItem>
+        <DropdownMenuItem asChild>
+          <Link href={QUICK_LINKS.logTime}>
+            <Timer /> {t.logTime}
           </Link>
         </DropdownMenuItem>
         <DropdownMenuSeparator />

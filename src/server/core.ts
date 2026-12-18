@@ -36,7 +36,8 @@ export type EntityType =
   | "payment"
   | "invoice"
   | "expense"
-  | "retainer";
+  | "retainer"
+  | "time";
 
 /** Writes one activity-log row. `summary` follows "Entity: Before → After". */
 export async function logActivity(

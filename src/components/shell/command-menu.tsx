@@ -13,6 +13,7 @@ import {
   Plus,
   Receipt,
   Search,
+  Timer,
   Users,
   Wallet,
 } from "lucide-react";
@@ -42,12 +43,14 @@ const ACTIONS: Shortcut[] = [
   { label: messages.header.logPayment, href: QUICK_LINKS.logPayment, icon: Plus },
   { label: messages.header.newInvoice, href: QUICK_LINKS.newInvoice, icon: Plus },
   { label: messages.header.newExpense, href: QUICK_LINKS.newExpense, icon: Plus },
+  { label: messages.header.logTime, href: QUICK_LINKS.logTime, icon: Plus },
 ];
 const GO: Shortcut[] = [
   { label: messages.nav.dashboard, href: "/dashboard", icon: LayoutDashboard },
   { label: messages.nav.myDay, href: "/my-day", icon: CalendarCheck },
   { label: messages.nav.clients, href: "/clients", icon: Users },
   { label: messages.nav.projects, href: "/projects", icon: FolderKanban },
+  { label: messages.nav.time, href: "/time", icon: Timer },
   { label: messages.nav.invoices, href: "/invoices", icon: FileText },
   { label: messages.nav.payments, href: "/payments", icon: Wallet },
   { label: messages.nav.expenses, href: "/expenses", icon: Receipt },

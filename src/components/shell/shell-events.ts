@@ -1,6 +1,12 @@
 /** Tiny window events so the header, shortcuts and palette don't need shared state. */
 export const OPEN_SEARCH = "pixdesk:open-search";
 export const OPEN_SHORTCUTS = "pixdesk:open-shortcuts";
+/** Starts the timer dialog, or stops the running timer (header timer listens). */
+export const TOGGLE_TIMER = "pixdesk:toggle-timer";
+
+export function toggleTimer() {
+  window.dispatchEvent(new Event(TOGGLE_TIMER));
+}
 
 export function openSearch() {
   window.dispatchEvent(new Event(OPEN_SEARCH));
@@ -26,4 +32,5 @@ export const QUICK_LINKS = {
   logPayment: "/payments?new=1",
   newInvoice: "/invoices/new",
   newExpense: "/expenses?new=1",
+  logTime: "/time?new=1",
 } as const;

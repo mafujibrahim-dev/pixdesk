@@ -5,8 +5,25 @@ import { fill, messages } from "@/lib/i18n";
 import { highestSeq } from "@/lib/invoice";
 import { activityLabel } from "@/lib/activity-summary";
 import { formatMoney, type Currency } from "@/lib/money";
+import { formatDuration } from "@/lib/timekeeping";
 import { db, logActivity, owned, schema as s, UserError, type EntityType, type Tx } from "./core";
 import { refreshForPayments } from "./money-status";
+
+/** "1h 30m · Website audit" */
+function timeLabel(seconds: number | null, projectTitle: string | null) {
+  return `${formatDuration(seconds ?? 0)} · ${projectTitle ?? messages.time.personal}`;
+}
+
+/** A running timer that goes to Trash is stopped first, so restoring it can't clash with another. */
+async function stopTimers(tx: Tx, ownerId: string, where: ReturnType<typeof and>, at: Date) {
+  await tx
+    .update(s.timeEntries)
+    .set({
+      endedAt: at,
+      seconds: sql`greatest(0, floor(extract(epoch from (${at.toISOString()}::timestamptz - ${s.timeEntries.startedAt}))))::int`,
+    })
+    .where(and(owned(s.timeEntries, ownerId), isNull(s.timeEntries.endedAt), where));
+}
 
 /** "$1,000.00 · Olivia Bennett" */
 function paymentLabel(gross: bigint, currency: string, clientName: string) {
@@ -40,6 +57,7 @@ const TABLES = {
   invoice: s.invoices,
   expense: s.expenses,
   retainer: s.retainers,
+  time: s.timeEntries,
 } as const;
 
 export const TRASH_DAYS = 30;
@@ -106,6 +124,27 @@ async function loadRow(tx: Tx, ownerId: string, type: EntityType, id: string): P
         .from(s.retainers)
         .where(and(owned(s.retainers, ownerId), eq(s.retainers.id, id)));
       return r ? { ...r, parent: { type: "client", id: r.clientId } } : null;
+    }
+    case "time": {
+      const [r] = await tx
+        .select({
+          id: s.timeEntries.id,
+          deletedAt: s.timeEntries.deletedAt,
+          seconds: s.timeEntries.seconds,
+          projectId: s.timeEntries.projectId,
+          title: s.projects.title,
+        })
+        .from(s.timeEntries)
+        .leftJoin(s.projects, eq(s.projects.id, s.timeEntries.projectId))
+        .where(and(owned(s.timeEntries, ownerId), eq(s.timeEntries.id, id)));
+      return r
+        ? {
+            id: r.id,
+            deletedAt: r.deletedAt,
+            label: timeLabel(r.seconds, r.title),
+            parent: r.projectId ? { type: "project", id: r.projectId } : null,
+          }
+        : null;
     }
     case "client": {
       const [r] = await tx
@@ -256,6 +295,17 @@ async function cascade(
   if (type === "project") projectIds = [id];
 
   if (projectIds.length) {
+    if (value) await stopTimers(tx, ownerId, inArray(s.timeEntries.projectId, projectIds), value);
+    await tx
+      .update(s.timeEntries)
+      .set({ deletedAt: value })
+      .where(
+        and(
+          owned(s.timeEntries, ownerId),
+          inArray(s.timeEntries.projectId, projectIds),
+          sel(s.timeEntries.deletedAt),
+        ),
+      );
     taskIds = (
       await tx
         .update(s.tasks)
@@ -316,6 +366,7 @@ export async function softDelete(ownerId: string, type: EntityType, id: string) 
     if (!row || row.deletedAt) throw new UserError(messages.trash.notFound);
     const now = new Date();
     const table = TABLES[type];
+    if (type === "time") await stopTimers(tx, ownerId, eq(s.timeEntries.id, id), now);
     await tx.update(table).set({ deletedAt: now }).where(eq(table.id, id));
     await cascade(tx, ownerId, type, id, "live", now);
     await afterChange(tx, ownerId, type, id);
@@ -449,6 +500,7 @@ export async function purgeExpired(ownerId: string, now = new Date()) {
       "link",
       "note",
       "task",
+      "time",
       "payment",
       "expense",
       "invoice",
@@ -494,6 +546,7 @@ export async function listTrash(ownerId: string): Promise<TrashItem[]> {
     invoices,
     expenses,
     retainers,
+    times,
   ] = await Promise.all([
     db
       .select({ id: s.clients.id, label: s.clients.name, deletedAt: s.clients.deletedAt })
@@ -597,6 +650,18 @@ export async function listTrash(ownerId: string): Promise<TrashItem[]> {
       })
       .from(s.retainers)
       .where(and(owned(s.retainers, ownerId), isNotNull(s.retainers.deletedAt))),
+    db
+      .select({
+        id: s.timeEntries.id,
+        seconds: s.timeEntries.seconds,
+        title: s.projects.title,
+        deletedAt: s.timeEntries.deletedAt,
+        p1: s.timeEntries.projectId,
+      })
+      .from(s.timeEntries)
+      .leftJoin(s.projects, eq(s.projects.id, s.timeEntries.projectId))
+      .where(and(owned(s.timeEntries, ownerId), isNotNull(s.timeEntries.deletedAt)))
+      .then((rows) => rows.map((r) => ({ ...r, label: timeLabel(r.seconds, r.title) }))),
   ]);
 
   type R = {
@@ -618,6 +683,7 @@ export async function listTrash(ownerId: string): Promise<TrashItem[]> {
     invoice: invoices,
     expense: expenses,
     retainer: retainers,
+    time: times,
   };
   // Where each child's parent lives, in the same order as the p1/p2 columns above.
   const parentTypes: Record<EntityType, [EntityType?, EntityType?]> = {
@@ -632,6 +698,7 @@ export async function listTrash(ownerId: string): Promise<TrashItem[]> {
     invoice: ["client"],
     expense: ["client"],
     retainer: ["client"],
+    time: ["project"],
   };
   const stamp = new Map<string, number>();
   for (const rows of Object.values(byType)) {
@@ -654,6 +721,7 @@ export async function listTrash(ownerId: string): Promise<TrashItem[]> {
     "invoice",
     "expense",
     "retainer",
+    "time",
   ] as const) {
     for (const r of byType[type]) {
       const [t1, t2] = parentTypes[type];

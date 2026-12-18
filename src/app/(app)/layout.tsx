@@ -7,6 +7,7 @@ import { CommandMenu } from "@/components/shell/command-menu";
 import { NavLinks } from "@/components/shell/nav-links";
 import { NotificationBell } from "@/components/shell/notification-bell";
 import { Shortcuts } from "@/components/shell/shortcuts";
+import { TimerFallback, TimerSlot } from "@/components/time/timer-slot";
 import { requireOwner } from "@/lib/auth/session";
 
 export default async function AppLayout({ children }: { children: ReactNode }) {
@@ -26,6 +27,11 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
         <div className="flex min-w-0 flex-1 flex-col">
           <AppHeader
             email={owner.email}
+            timer={
+              <Suspense fallback={<TimerFallback />}>
+                <TimerSlot ownerId={owner.id} />
+              </Suspense>
+            }
             bell={
               <Suspense fallback={<BellFallback />}>
                 <NotificationBell ownerId={owner.id} />

@@ -707,10 +707,7 @@ export const revisions = pgTable(
     }),
     isDemo: boolean("is_demo").notNull().default(false),
   },
-  (t) => [
-    index("revisions_project_idx").on(t.projectId, t.requestedOn),
-    ownerPolicy("revisions"),
-  ],
+  (t) => [index("revisions_project_idx").on(t.projectId, t.requestedOn), ownerPolicy("revisions")],
 ).enableRLS();
 
 export const projectTemplates = pgTable(
@@ -727,9 +724,13 @@ export const projectTemplates = pgTable(
     extraRevisionPriceMinor: minor("extra_revision_price_minor"),
     description: text("description"),
     /** [{ title, priority, dueAfterDays }], validated by Zod (src/lib/validation/templates.ts). */
-    tasks: jsonb("tasks").notNull().default(sql`'[]'::jsonb`),
+    tasks: jsonb("tasks")
+      .notNull()
+      .default(sql`'[]'::jsonb`),
     /** Project checklist lines. */
-    checklist: jsonb("checklist").notNull().default(sql`'[]'::jsonb`),
+    checklist: jsonb("checklist")
+      .notNull()
+      .default(sql`'[]'::jsonb`),
   },
   (t) => [index("project_templates_owner_idx").on(t.ownerId), ownerPolicy("project_templates")],
 ).enableRLS();

@@ -7,6 +7,7 @@ import { LinksPanel } from "@/components/links-panel";
 import { ProjectHeader } from "@/components/projects/project-header";
 import { ProjectTasks } from "@/components/projects/project-tasks";
 import { UpdatesPanel } from "@/components/projects/updates-panel";
+import { ProjectTime } from "@/components/time/project-time";
 import { Checklist, type ChecklistItem } from "@/components/tasks/checklist";
 import { Badge } from "@/components/ui/misc";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -16,6 +17,9 @@ import { clientOptions } from "@/server/clients";
 import { getProject, listUpdates, projectOptions, statusOptions } from "@/server/projects";
 import { listActivity, listLinks } from "@/server/related";
 import { checklistFor, tasksForProject } from "@/server/tasks";
+import { projectTime, timeByProject, timeTargets } from "@/server/time";
+import { todayKey } from "@/lib/time";
+import { formatDuration } from "@/lib/timekeeping";
 
 const t = messages.projects;
 type Props = { params: Promise<{ id: string }> };
@@ -35,7 +39,19 @@ export default async function ProjectPage({ params }: Props) {
   const project = await getProject(owner.id, id);
   if (!project) notFound();
 
-  const [tasks, items, updates, links, activity, statuses, clients, options] = await Promise.all([
+  const [
+    tasks,
+    items,
+    updates,
+    links,
+    activity,
+    statuses,
+    clients,
+    options,
+    time,
+    timeTotals,
+    targets,
+  ] = await Promise.all([
     tasksForProject(owner.id, id),
     checklistFor(owner.id, id),
     listUpdates(owner.id, id),
@@ -44,7 +60,11 @@ export default async function ProjectPage({ params }: Props) {
     statusOptions(owner.id),
     clientOptions(owner.id),
     projectOptions(owner.id),
+    projectTime(owner.id, id),
+    timeByProject(owner.id, [id]),
+    timeTargets(owner.id),
   ]);
+  const totals = timeTotals.get(id) ?? { total: 0, billable: 0, unbilled: 0 };
 
   const byTask: Record<string, ChecklistItem[]> = {};
   const projectItems: ChecklistItem[] = [];
@@ -89,6 +109,10 @@ export default async function ProjectPage({ params }: Props) {
           <TabsTrigger value="links">
             {t.links} {links.length ? <Badge>{links.length}</Badge> : null}
           </TabsTrigger>
+          <TabsTrigger value="time">
+            {messages.time.title}{" "}
+            {totals.total ? <Badge>{formatDuration(totals.total)}</Badge> : null}
+          </TabsTrigger>
           <TabsTrigger value="activity">{t.activity}</TabsTrigger>
         </TabsList>
         <TabsContent value="tasks">
@@ -104,6 +128,15 @@ export default async function ProjectPage({ params }: Props) {
         </TabsContent>
         <TabsContent value="links">
           <LinksPanel parent={{ projectId: id }} links={links} />
+        </TabsContent>
+        <TabsContent value="time">
+          <ProjectTime
+            projectId={id}
+            entries={time}
+            targets={targets}
+            totals={totals}
+            today={todayKey()}
+          />
         </TabsContent>
         <TabsContent value="activity">
           <ActivityFeed items={activity} empty={messages.clientPage.noActivity} />

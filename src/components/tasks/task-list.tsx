@@ -49,6 +49,7 @@ import { cn } from "@/lib/utils";
 import { pinTaskAction, reorderTasksAction, setTaskStatusAction } from "@/server/actions/work";
 import type { TaskRow } from "@/server/tasks";
 import { Checklist, type ChecklistItem } from "./checklist";
+import { TimerTaskButton } from "@/components/time/timer-task-button";
 import { TaskFormDialog, type ProjectOption } from "./task-form";
 
 const t = messages.tasks;
@@ -276,6 +277,9 @@ function TaskItem({
             ) : null}
           </div>
         </div>
+        {done ? null : (
+          <TimerTaskButton taskId={task.id} projectId={task.projectId} title={task.title} />
+        )}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button

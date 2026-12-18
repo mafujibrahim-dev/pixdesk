@@ -7,6 +7,7 @@ import {
   Receipt,
   Settings,
   Sun,
+  Timer,
   Users,
   Wallet,
   type LucideIcon,
@@ -28,6 +29,7 @@ export const NAV_GROUPS: NavItem[][] = [
   [
     { key: "clients", href: "/clients", icon: Users, label: nav.clients },
     { key: "projects", href: "/projects", icon: FolderKanban, label: nav.projects },
+    { key: "time", href: "/time", icon: Timer, label: nav.time },
     { key: "calendar", href: "/calendar", icon: CalendarDays, label: nav.calendar },
   ],
   [
