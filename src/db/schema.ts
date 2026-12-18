@@ -127,6 +127,12 @@ export const settings = pgTable(
     invoiceDueDays: smallint("invoice_due_days").notNull().default(14),
     invoiceFooter: text("invoice_footer"),
     defaultPaymentProfileId: uuid("default_payment_profile_id"),
+    /** Phase 3: working minutes per work day, for capacity (360 = 6 h). */
+    workMinutesPerDay: smallint("work_minutes_per_day").notNull().default(360),
+    /** Dhaka day of the last automatic backup. */
+    backupTakenOn: date("backup_taken_on"),
+    /** The starter project templates were added once (deleting them doesn't bring them back). */
+    templatesSeeded: boolean("templates_seeded").notNull().default(false),
   },
   (t) => [uniqueIndex("settings_owner_unique").on(t.ownerId), ownerPolicy("settings")],
 ).enableRLS();
@@ -252,6 +258,8 @@ export const projects = pgTable(
     deadline: date("deadline"),
     paymentDueDate: date("payment_due_date"),
     revisionsIncluded: integer("revisions_included").notNull().default(0),
+    /** Price of one revision past the included ones, in the project's currency. */
+    extraRevisionPriceMinor: minor("extra_revision_price_minor"),
     description: text("description"),
     /** Where the work came through (Upwork, Fiverr, Direct…); drives fee calculation in Phase 2. */
     sourcePlatform: text("source_platform"),
@@ -641,4 +649,124 @@ export const expenses = pgTable(
     check("expenses_repeat_next", sql`NOT ${t.repeatsMonthly} OR ${t.nextOn} IS NOT NULL`),
     ownerPolicy("expenses"),
   ],
+).enableRLS();
+
+/* ------------------------------------------------------------------ */
+/* Delivery (Phase 3)                                                  */
+/* ------------------------------------------------------------------ */
+
+export const timeEntries = pgTable(
+  "time_entries",
+  {
+    ...baseColumns(),
+    /** Null for time on personal tasks or general admin. */
+    projectId: uuid("project_id").references(() => projects.id, { onDelete: "cascade" }),
+    taskId: uuid("task_id").references(() => tasks.id, { onDelete: "set null" }),
+    startedAt: timestamp("started_at", { withTimezone: true }).notNull(),
+    /** Null while the timer runs. */
+    endedAt: timestamp("ended_at", { withTimezone: true }),
+    /** Whole seconds, set when the entry ends. */
+    seconds: integer("seconds"),
+    note: text("note"),
+    billable: boolean("billable").notNull().default(true),
+    /** The invoice line this time was billed on; null = not billed yet. */
+    invoiceItemId: uuid("invoice_item_id").references(() => invoiceItems.id, {
+      onDelete: "set null",
+    }),
+    isDemo: boolean("is_demo").notNull().default(false),
+  },
+  (t) => [
+    index("time_entries_owner_started_idx").on(t.ownerId, t.startedAt),
+    index("time_entries_project_idx").on(t.projectId),
+    index("time_entries_invoice_item_idx").on(t.invoiceItemId),
+    /** At most one running timer. */
+    uniqueIndex("time_entries_one_running")
+      .on(t.ownerId)
+      .where(sql`${t.endedAt} IS NULL AND ${t.deletedAt} IS NULL`),
+    check(
+      "time_entries_end",
+      sql`(${t.endedAt} IS NULL AND ${t.seconds} IS NULL) OR (${t.endedAt} >= ${t.startedAt} AND ${t.seconds} >= 0)`,
+    ),
+    ownerPolicy("time_entries"),
+  ],
+).enableRLS();
+
+export const revisions = pgTable(
+  "revisions",
+  {
+    ...baseColumns(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    requestedOn: date("requested_on").notNull(),
+    description: text("description").notNull(),
+    /** Off for fixes of your own mistakes: they don't use up an included revision. */
+    countsAgainstIncluded: boolean("counts_against_included").notNull().default(true),
+    invoiceItemId: uuid("invoice_item_id").references(() => invoiceItems.id, {
+      onDelete: "set null",
+    }),
+    isDemo: boolean("is_demo").notNull().default(false),
+  },
+  (t) => [
+    index("revisions_project_idx").on(t.projectId, t.requestedOn),
+    ownerPolicy("revisions"),
+  ],
+).enableRLS();
+
+export const projectTemplates = pgTable(
+  "project_templates",
+  {
+    ...baseColumns(),
+    name: text("name").notNull(),
+    serviceType: text("service_type"),
+    pricingType: pricingType("pricing_type").notNull().default("fixed"),
+    valueMinor: minor("value_minor"),
+    currency: currency("currency").notNull().default("USD"),
+    hourlyRateMinor: minor("hourly_rate_minor"),
+    revisionsIncluded: integer("revisions_included").notNull().default(0),
+    extraRevisionPriceMinor: minor("extra_revision_price_minor"),
+    description: text("description"),
+    /** [{ title, priority, dueAfterDays }], validated by Zod (src/lib/validation/templates.ts). */
+    tasks: jsonb("tasks").notNull().default(sql`'[]'::jsonb`),
+    /** Project checklist lines. */
+    checklist: jsonb("checklist").notNull().default(sql`'[]'::jsonb`),
+  },
+  (t) => [index("project_templates_owner_idx").on(t.ownerId), ownerPolicy("project_templates")],
+).enableRLS();
+
+export const vaultEntries = pgTable(
+  "vault_entries",
+  {
+    ...baseColumns(),
+    clientId: uuid("client_id")
+      .notNull()
+      .references(() => clients.id, { onDelete: "cascade" }),
+    platform: text("platform").notNull(),
+    /** Account / container / property ID. Not secret. */
+    accountRef: text("account_ref"),
+    accessLevel: text("access_level"),
+    grantedOn: date("granted_on"),
+    revokedOn: date("revoked_on"),
+    /** AES-256-GCM, "v1.<nonce>.<ciphertext+tag>" in base64url (src/server/vault-crypto.ts). */
+    secretCipher: text("secret_cipher"),
+    notesCipher: text("notes_cipher"),
+    /** A short label for the secret, e.g. "API key" (not secret). */
+    secretLabel: text("secret_label"),
+    isDemo: boolean("is_demo").notNull().default(false),
+  },
+  (t) => [index("vault_entries_client_idx").on(t.clientId), ownerPolicy("vault_entries")],
+).enableRLS();
+
+export const backups = pgTable(
+  "backups",
+  {
+    ...baseColumns(),
+    /** auto (daily) or manual. */
+    kind: text("kind").notNull(),
+    /** Path in the private "backups" Storage bucket. */
+    path: text("path").notNull(),
+    sizeBytes: integer("size_bytes").notNull(),
+    rowCounts: jsonb("row_counts").notNull(),
+  },
+  (t) => [index("backups_owner_idx").on(t.ownerId, t.createdAt), ownerPolicy("backups")],
 ).enableRLS();
