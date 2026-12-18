@@ -225,6 +225,7 @@ export async function runRetainers(ownerId: string, today: string): Promise<Reta
             rateManual: false,
             items: [
               {
+                id: "",
                 projectId: ret.projectId ?? "",
                 description: ret.description,
                 qty: "1",

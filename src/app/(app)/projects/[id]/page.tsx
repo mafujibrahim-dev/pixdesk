@@ -7,6 +7,7 @@ import { LinksPanel } from "@/components/links-panel";
 import { ProjectHeader } from "@/components/projects/project-header";
 import { ProjectTasks } from "@/components/projects/project-tasks";
 import { UpdatesPanel } from "@/components/projects/updates-panel";
+import { BillTimeButton, ProjectRate } from "@/components/time/project-rate";
 import { ProjectTime } from "@/components/time/project-time";
 import { Checklist, type ChecklistItem } from "@/components/tasks/checklist";
 import { Badge } from "@/components/ui/misc";
@@ -17,6 +18,7 @@ import { clientOptions } from "@/server/clients";
 import { getProject, listUpdates, projectOptions, statusOptions } from "@/server/projects";
 import { listActivity, listLinks } from "@/server/related";
 import { checklistFor, tasksForProject } from "@/server/tasks";
+import { projectHourly } from "@/server/hourly";
 import { projectTime, timeByProject, timeTargets } from "@/server/time";
 import { todayKey } from "@/lib/time";
 import { formatDuration } from "@/lib/timekeeping";
@@ -65,6 +67,7 @@ export default async function ProjectPage({ params }: Props) {
     timeTargets(owner.id),
   ]);
   const totals = timeTotals.get(id) ?? { total: 0, billable: 0, unbilled: 0 };
+  const hourly = await projectHourly(owner.id, project, totals.total);
 
   const byTask: Record<string, ChecklistItem[]> = {};
   const projectItems: ChecklistItem[] = [];
@@ -136,6 +139,23 @@ export default async function ProjectPage({ params }: Props) {
             targets={targets}
             totals={totals}
             today={todayKey()}
+            summary={
+              <ProjectRate
+                hourly={hourly}
+                currency={project.currency}
+                value={project.valueMinor}
+                totalSeconds={totals.total}
+              />
+            }
+            actions={
+              <BillTimeButton
+                projectId={id}
+                clientName={project.clientName}
+                currency={project.currency}
+                unbilledSeconds={totals.unbilled}
+                defaultRate={project.hourlyRateMinor}
+              />
+            }
           />
         </TabsContent>
         <TabsContent value="activity">

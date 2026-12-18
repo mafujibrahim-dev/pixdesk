@@ -182,3 +182,25 @@ export function splitFees(
     currency === to ? platformFee : convertMinor(platformFee, currency, to, parseRate(storedRate));
   return { gross, platformFee: pf, withdrawalFee: gross - net - pf, net };
 }
+
+/**
+ * Effective hourly rate per group: net received in the range ÷ hours logged in the range.
+ * Groups with time but no payments show 0/h; groups with payments but no time are left out.
+ */
+export function ratePerHour(
+  payments: PaymentFact[],
+  hours: Map<string, { label: string; seconds: number }>,
+  keyOf: (p: PaymentFact) => string,
+  unit: Unit,
+): { key: string; value: bigint; seconds: number }[] {
+  const net = new Map<string, bigint>();
+  for (const p of payments) net.set(keyOf(p), (net.get(keyOf(p)) ?? 0n) + p[unit].net);
+  const out: { key: string; value: bigint; seconds: number }[] = [];
+  for (const [key, h] of hours) {
+    if (h.seconds <= 0) continue;
+    const s = BigInt(h.seconds);
+    const amount = net.get(key) ?? 0n;
+    out.push({ key: h.label, value: (amount * 3600n * 2n + s) / (2n * s), seconds: h.seconds });
+  }
+  return out.sort((a, b) => (b.value > a.value ? 1 : b.value < a.value ? -1 : 0));
+}

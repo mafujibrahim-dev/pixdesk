@@ -167,6 +167,7 @@ export type BusinessSettings = {
   taxId: string;
   invoicePrefix: string;
   invoiceDueDays: number;
+  workHoursPerDay: number;
   invoiceFooter: string;
   defaultPaymentProfileId: string;
   reportingCurrency: string;
@@ -183,6 +184,7 @@ export async function getBusiness(ownerId: string): Promise<BusinessSettings> {
     taxId: r?.taxId ?? "",
     invoicePrefix: r?.invoicePrefix ?? "PIX",
     invoiceDueDays: r?.invoiceDueDays ?? 14,
+    workHoursPerDay: (r?.workMinutesPerDay ?? 360) / 60,
     invoiceFooter: r?.invoiceFooter ?? "",
     defaultPaymentProfileId: r?.defaultPaymentProfileId ?? "",
     reportingCurrency: r?.reportingCurrency ?? "USD",
@@ -208,6 +210,7 @@ export async function saveBusiness(ownerId: string, v: z.output<typeof businessI
     taxId: v.taxId || null,
     invoicePrefix: v.invoicePrefix,
     invoiceDueDays: v.invoiceDueDays,
+    workMinutesPerDay: Math.round(v.workHoursPerDay * 60),
     invoiceFooter: v.invoiceFooter || null,
     defaultPaymentProfileId: v.defaultPaymentProfileId || null,
   };

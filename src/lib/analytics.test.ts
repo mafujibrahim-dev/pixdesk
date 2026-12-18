@@ -5,6 +5,7 @@ import {
   feesByProfile,
   monthsBetween,
   previousPeriod,
+  ratePerHour,
   retention,
   splitFees,
   revenueByMonth,
@@ -171,5 +172,21 @@ describe("acceptance: analytics use each payment's stored rate", () => {
     const later = splitFees(stored.grossBdt, stored.netBdt, 10_000n, "USD", "BDT", "121.45");
     expect(later).toEqual(bdt);
     expect(totals([{ ...payments[0]!, bdt }], "bdt").net).toBe(stored.netBdt);
+  });
+});
+
+describe("hourly rate by client", () => {
+  it("divides net received by hours logged, per group", () => {
+    const hours = new Map([
+      ["c1", { label: "Acme", seconds: 10 * 3600 }],
+      ["c2", { label: "Zed", seconds: 2 * 3600 }],
+      ["c3", { label: "Idle", seconds: 0 }],
+    ]);
+    const facts = payments.map((p, n) => ({ ...p, clientId: n === 0 ? "c1" : "c2" }));
+    const rows = ratePerHour(facts, hours, (p) => p.clientId, "bdt");
+    const acme = facts[0]!.bdt.net;
+    expect(rows.find((r) => r.key === "Acme")?.value).toBe((acme * 2n + 10n) / 20n);
+    expect(rows.some((r) => r.key === "Idle")).toBe(false);
+    expect(rows[0]!.value >= rows[1]!.value).toBe(true);
   });
 });

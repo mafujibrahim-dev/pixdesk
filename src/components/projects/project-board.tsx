@@ -25,8 +25,11 @@ import { toast } from "sonner";
 import { Badge, Progress } from "@/components/ui/misc";
 import { statusTone } from "@/config/stages";
 import { formatDate } from "@/lib/format";
+import { perHour } from "@/lib/hourly";
 import { fill, messages } from "@/lib/i18n";
+import { formatMoney } from "@/lib/money";
 import { todayKey } from "@/lib/time";
+import { formatDuration } from "@/lib/timekeeping";
 import { cn } from "@/lib/utils";
 import { moveProjectAction } from "@/server/actions/work";
 import type { ProjectRow } from "@/server/projects";
@@ -195,6 +198,28 @@ function SortableProject({ p, hidden }: { p: ProjectRow; hidden: boolean }) {
   );
 }
 
+/** "12h 30m · $40/h": time logged and the effective rate (fixed: value ÷ hours; hourly: the rate). */
+function CardRate({ p }: { p: ProjectRow }) {
+  const seconds = p.trackedSeconds ?? 0;
+  if (!seconds) return null;
+  const rate =
+    p.pricingType === "hourly"
+      ? p.hourlyRateMinor
+        ? BigInt(p.hourlyRateMinor)
+        : null
+      : p.pricingType === "fixed" && p.valueMinor
+        ? perHour(BigInt(p.valueMinor), seconds)
+        : null;
+  return (
+    <p className="text-muted-foreground text-xs tabular-nums">
+      {formatDuration(seconds)}
+      {rate !== null
+        ? ` · ${fill(messages.hourly.perHour, { amount: formatMoney(rate, p.currency) })}`
+        : null}
+    </p>
+  );
+}
+
 function ProjectCard({ p, dragging }: { p: ProjectRow; dragging?: boolean }) {
   const overdue = !p.statusClosed && p.deadline !== null && p.deadline < todayKey();
   return (
@@ -211,6 +236,7 @@ function ProjectCard({ p, dragging }: { p: ProjectRow; dragging?: boolean }) {
         <p className="text-muted-foreground truncate text-xs">{p.clientName}</p>
       </div>
       <Progress value={p.progress} label={t.progress} />
+      <CardRate p={p} />
       <div className="flex items-center justify-between text-xs">
         <span className="text-muted-foreground tabular-nums">{p.progress}%</span>
         {p.deadline ? (

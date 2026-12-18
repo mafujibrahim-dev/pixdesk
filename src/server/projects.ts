@@ -36,6 +36,8 @@ export type ProjectRow = {
   createdAt: Date;
   progress: number;
   counts: ProgressCounts;
+  /** Finished time logged (set by pages that show it). */
+  trackedSeconds?: number;
 };
 
 const columns = {

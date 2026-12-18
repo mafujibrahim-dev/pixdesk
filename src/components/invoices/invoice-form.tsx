@@ -19,7 +19,15 @@ import type { InvoiceFormOptions } from "@/server/invoices";
 const t = messages.invoices;
 const f = t.fields;
 
-type Line = { key: number; projectId: string; description: string; qty: string; unit: string };
+type Line = {
+  key: number;
+  /** Saved line id ("" for a new line); keeps billed time linked when the draft is edited. */
+  id: string;
+  projectId: string;
+  description: string;
+  qty: string;
+  unit: string;
+};
 type State = {
   clientId: string;
   currency: Currency;
@@ -44,6 +52,7 @@ export type InvoiceFormInitial = Omit<State, "lines"> & {
 let nextKey = 1;
 const blankLine = (): Line => ({
   key: nextKey++,
+  id: "",
   projectId: "",
   description: "",
   qty: "1",
@@ -99,6 +108,7 @@ export function InvoiceForm({
         ? [
             {
               key: nextKey++,
+              id: "",
               projectId: project.id,
               description: project.title,
               qty: "1",
@@ -168,6 +178,7 @@ export function InvoiceForm({
       const empty = s.lines.length === 1 && !s.lines[0]!.description && !s.lines[0]!.unit;
       const line: Line = {
         key: nextKey++,
+        id: "",
         projectId: p.id,
         description: p.title,
         qty: "1",
@@ -198,7 +209,8 @@ export function InvoiceForm({
         rateToBdt: v.currency === "BDT" ? "" : v.rateToBdt,
         rateToReporting: v.currency === reporting ? "" : v.rateToReporting,
         rateManual: v.rateManual,
-        items: v.lines.map(({ projectId, description, qty, unit }) => ({
+        items: v.lines.map(({ id, projectId, description, qty, unit }) => ({
+          id,
           projectId,
           description,
           qty,

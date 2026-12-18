@@ -60,6 +60,8 @@ export const businessInput = z.object({
     .trim()
     .regex(/^[A-Z0-9]{1,10}$/, m.prefixInvalid),
   invoiceDueDays: z.coerce.number().int().min(0).max(120),
+  /** Working hours per day, for capacity (0.5–16). */
+  workHoursPerDay: z.coerce.number().min(0.5).max(16).default(6),
   invoiceFooter: optText(500),
   defaultPaymentProfileId: optUuid,
 });
@@ -133,6 +135,8 @@ const unitPrice = z
   }, e.amount);
 
 export const invoiceItemInput = z.object({
+  /** Existing line (kept on edit, so what's billed on it stays linked); "" for a new one. */
+  id: optUuid,
   projectId: optUuid,
   description: reqText(300),
   qty: z

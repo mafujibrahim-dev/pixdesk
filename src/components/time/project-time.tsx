@@ -20,6 +20,7 @@ export function ProjectTime({
   totals,
   today,
   summary,
+  actions,
 }: {
   projectId: string;
   entries: TimeRow[];
@@ -28,6 +29,8 @@ export function ProjectTime({
   today: string;
   /** Extra line under the totals (effective hourly rate, Phase 3b). */
   summary?: React.ReactNode;
+  /** Extra buttons beside Start/Log time (Bill unbilled time). */
+  actions?: React.ReactNode;
 }) {
   const [form, setForm] = useState<{ entry?: TimeRow } | null>(null);
   const running = useRunningTimer();
@@ -47,7 +50,8 @@ export function ProjectTime({
           </p>
           {summary}
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          {actions}
           <Button
             variant="outline"
             size="sm"

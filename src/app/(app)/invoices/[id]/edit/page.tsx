@@ -55,6 +55,7 @@ export default async function EditInvoicePage({ params }: Props) {
           rateToReporting: input.rateToReporting ?? "",
           rateManual: input.rateManual ?? false,
           lines: input.items.map((x) => ({
+            id: x.id ?? "",
             projectId: x.projectId ?? "",
             description: x.description,
             qty: x.qty,

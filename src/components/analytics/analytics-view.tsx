@@ -1,6 +1,5 @@
 "use client";
 
-import { Clock, Gauge } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
 import {
@@ -19,6 +18,7 @@ import { Input } from "@/components/ui/input";
 import { addMonths, monthLabel, monthRange } from "@/lib/date-range";
 import { fill, messages } from "@/lib/i18n";
 import { formatMoney, MINOR_DIGITS, type Currency } from "@/lib/money";
+import { formatDuration, hoursText } from "@/lib/timekeeping";
 import { cn } from "@/lib/utils";
 import type { AnalyticsData } from "@/server/analytics";
 
@@ -309,10 +309,25 @@ export function AnalyticsView({ data, today }: { data: AnalyticsData; today: str
         )}
       </Panel>
 
-      <div className="grid gap-3 sm:grid-cols-2">
-        <Placeholder icon={Clock} title={t.hourly} />
-        <Placeholder icon={Gauge} title={t.capacity} />
+      <div className="grid gap-3 lg:grid-cols-2">
+        <RankPanel
+          title={t.hourlyByClient}
+          hint={t.hourlyHint}
+          rows={d.hourlyByClient}
+          currency={currency}
+          perHour
+          empty={t.noTime}
+        />
+        <RankPanel
+          title={t.hourlyByService}
+          hint={t.hourlyHint}
+          rows={d.hourlyByService}
+          currency={currency}
+          perHour
+          empty={t.noTime}
+        />
       </div>
+      <Capacity c={data.capacity} />
     </div>
   );
 }
@@ -327,25 +342,37 @@ function RankPanel({
   title,
   rows,
   currency,
+  perHour,
+  hint,
+  empty,
 }: {
   title: string;
-  rows: { key: string; value: string }[];
+  rows: { key: string; value: string; seconds?: number }[];
   currency: Currency;
+  /** Values are rates: shown as "৳2,400/h · 12.50 h". */
+  perHour?: boolean;
+  hint?: string;
+  empty?: string;
 }) {
-  const data = rows.map((r) => ({
-    name: r.key,
-    value: major(r.value, currency),
-    label: formatMoney(BigInt(r.value), currency),
-  }));
+  const data = rows.map((r) => {
+    const amount = formatMoney(BigInt(r.value), currency);
+    return {
+      name: r.key,
+      value: major(r.value, currency),
+      label: perHour
+        ? `${fill(t.perHour, { amount })} · ${fill(t.hoursNote, { hours: hoursText(r.seconds ?? 0) })}`
+        : amount,
+    };
+  });
   return (
-    <Panel title={title}>
+    <Panel title={title} hint={hint}>
       {data.length ? (
         <div style={{ height: Math.max(80, data.length * 36 + 16) }} role="img" aria-label={title}>
           <ResponsiveContainer width="100%" height="100%">
             <BarChart
               data={data}
               layout="vertical"
-              margin={{ top: 0, right: 96, bottom: 0, left: 0 }}
+              margin={{ top: 0, right: perHour ? 210 : 96, bottom: 0, left: 0 }}
             >
               <XAxis type="number" hide />
               <YAxis
@@ -358,7 +385,7 @@ function RankPanel({
               />
               <Tooltip
                 cursor={{ fill: "var(--muted)", opacity: 0.6 }}
-                content={<MoneyTooltip currency={currency} />}
+                content={<MoneyTooltip currency={currency} perHour={perHour} />}
               />
               <Bar
                 dataKey="value"
@@ -367,18 +394,92 @@ function RankPanel({
                 maxBarSize={20}
                 radius={[0, 4, 4, 0]}
               >
-                <LabelList
-                  dataKey="label"
-                  position="right"
-                  style={{ fill: "var(--foreground)", fontSize: 12 }}
-                />
+                <LabelList dataKey="label" content={BarEndLabel} />
               </Bar>
             </BarChart>
           </ResponsiveContainer>
         </div>
       ) : (
-        <p className="text-muted-foreground text-sm">{t.nothing}</p>
+        <p className="text-muted-foreground text-sm">{empty ?? t.nothing}</p>
       )}
+    </Panel>
+  );
+}
+
+/** Value at the bar's tip, on one line (Recharts' own label wraps to the bar's width). */
+function BarEndLabel(props: {
+  x?: number | string;
+  y?: number | string;
+  width?: number | string;
+  height?: number | string;
+  value?: unknown;
+}) {
+  const x = Number(props.x ?? 0) + Number(props.width ?? 0) + 6;
+  const y = Number(props.y ?? 0) + Number(props.height ?? 0) / 2;
+  return (
+    <text x={x} y={y} dominantBaseline="central" fill="var(--foreground)" fontSize={12}>
+      {String(props.value ?? "")}
+    </text>
+  );
+}
+
+/** Hours logged this month against the hours available: a meter, labelled in words too. */
+function Capacity({
+  c,
+}: {
+  c: {
+    month: string;
+    logged: number;
+    billable: number;
+    available: number;
+    availableSoFar: number;
+    minutesPerDay: number;
+  };
+}) {
+  const pctOf = (a: number, b: number) => (b ? Math.round((a / b) * 100) : 0);
+  const used = Math.min(100, pctOf(c.logged, c.available));
+  const billable = Math.min(used, pctOf(c.billable, c.available));
+  const soFarMark = Math.min(100, pctOf(c.availableSoFar, c.available));
+  return (
+    <Panel
+      title={fill(t.capacity, { month: monthLabel(c.month) })}
+      hint={fill(t.capacityHint, { hours: hoursText(c.minutesPerDay * 60) })}
+    >
+      <p className="text-lg font-semibold tabular-nums">
+        {fill(t.capacityLogged, {
+          logged: formatDuration(c.logged),
+          available: formatDuration(c.available),
+        })}
+      </p>
+      <div
+        className="bg-muted relative mt-3 h-3 overflow-hidden rounded-full"
+        role="meter"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={used}
+        aria-label={fill(t.capacity, { month: monthLabel(c.month) })}
+      >
+        <div
+          className="absolute inset-y-0 left-0 bg-[var(--series-1)] opacity-45"
+          style={{ width: `${used}%` }}
+        />
+        <div
+          className="absolute inset-y-0 left-0 rounded-r-full bg-[var(--series-1)]"
+          style={{ width: `${billable}%` }}
+        />
+        <div
+          className="bg-foreground absolute inset-y-0 w-0.5"
+          style={{ left: `${soFarMark}%` }}
+          aria-hidden
+        />
+      </div>
+      <p className="text-muted-foreground mt-2 text-sm">
+        {fill(t.capacityBillable, { billable: formatDuration(c.billable) })} ·{" "}
+        {fill(t.capacitySoFar, {
+          pct: `${pctOf(c.logged, c.availableSoFar)}%`,
+          soFar: formatDuration(c.availableSoFar),
+        })}
+      </p>
     </Panel>
   );
 }
@@ -388,11 +489,13 @@ function MoneyTooltip({
   payload,
   label,
   currency,
+  perHour,
 }: {
   active?: boolean;
   payload?: { name?: string; value?: number; color?: string; payload?: { name?: string } }[];
   label?: string;
   currency: Currency;
+  perHour?: boolean;
 }) {
   if (!active || !payload?.length) return null;
   const title = label ?? payload[0]?.payload?.name;
@@ -404,10 +507,13 @@ function MoneyTooltip({
           <span className="size-2.5 rounded-sm" style={{ background: p.color }} aria-hidden />
           <span className="text-muted-foreground">{p.name}</span>
           <span className="ml-auto pl-3">
-            {formatMoney(
-              BigInt(Math.round((p.value ?? 0) * 10 ** MINOR_DIGITS[currency])),
-              currency,
-            )}
+            {(() => {
+              const amount = formatMoney(
+                BigInt(Math.round((p.value ?? 0) * 10 ** MINOR_DIGITS[currency])),
+                currency,
+              );
+              return perHour ? fill(t.perHour, { amount }) : amount;
+            })()}
           </span>
         </p>
       ))}
@@ -415,10 +521,19 @@ function MoneyTooltip({
   );
 }
 
-function Panel({ title, children }: { title: string; children: React.ReactNode }) {
+function Panel({
+  title,
+  hint,
+  children,
+}: {
+  title: string;
+  hint?: string;
+  children: React.ReactNode;
+}) {
   return (
     <section className="bg-card min-w-0 rounded-xl border p-4">
-      <h2 className="mb-3 font-semibold">{title}</h2>
+      <h2 className={cn("font-semibold", hint ? "mb-0.5" : "mb-3")}>{title}</h2>
+      {hint ? <p className="text-muted-foreground mb-3 text-xs">{hint}</p> : null}
       {children}
     </section>
   );
@@ -456,18 +571,6 @@ function Stat({ label, value }: { label: string; value: string }) {
     <div>
       <dt className="text-muted-foreground text-xs">{label}</dt>
       <dd className="text-xl font-semibold tabular-nums">{value}</dd>
-    </div>
-  );
-}
-
-function Placeholder({ icon: Icon, title }: { icon: typeof Clock; title: string }) {
-  return (
-    <div className="text-muted-foreground flex items-center gap-3 rounded-xl border border-dashed p-4 text-sm">
-      <Icon className="size-5 shrink-0" aria-hidden />
-      <div>
-        <p className="text-foreground font-medium">{title}</p>
-        <p>{t.phase3}</p>
-      </div>
     </div>
   );
 }

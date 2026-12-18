@@ -333,11 +333,21 @@ async function checkRefs(tx: Tx, ownerId: string, v: z.output<typeof invoiceInpu
 }
 
 /** Creates a draft, or updates one. Sent invoices are locked: void and copy instead. */
+type SaveOpts = { retainerId?: string; isDemo?: boolean };
+
 export async function saveInvoice(
   ownerId: string,
   v: z.output<typeof invoiceInput>,
-  opts: { retainerId?: string; isDemo?: boolean } = {},
+  opts: SaveOpts = {},
 ) {
+  const prepared = await prepareInvoice(ownerId, v);
+  return db.transaction(
+    async (tx) => (await writeInvoice(tx, ownerId, v, prepared, opts)).invoiceId,
+  );
+}
+
+/** Lines, totals and the rate snapshot (fetches rates, so it runs before the transaction). */
+async function prepareInvoice(ownerId: string, v: z.output<typeof invoiceInput>) {
   const currency = v.currency;
   const reporting = await reportingCurrency(ownerId);
   const lines = v.items.map((x, n) => {
@@ -389,8 +399,23 @@ export async function saveInvoice(
     paymentProfileId: v.paymentProfileId || null,
     notes: v.notes || null,
   };
+  return { lines, totals, values, currency };
+}
+type Prepared = Awaited<ReturnType<typeof prepareInvoice>>;
 
-  return db.transaction(async (tx) => {
+/**
+ * Writes an invoice inside `tx`. Editing keeps lines that still have their id (so billed time and
+ * revisions stay linked), adds new ones and removes the rest, freeing whatever was billed on them.
+ * Returns the invoice id and the line ids, in the order of `v.items`.
+ */
+async function writeInvoice(
+  tx: Tx,
+  ownerId: string,
+  v: z.output<typeof invoiceInput>,
+  { lines, totals, values, currency }: Prepared,
+  opts: SaveOpts,
+): Promise<{ invoiceId: string; itemIds: string[] }> {
+  {
     await checkRefs(tx, ownerId, v);
     let id = v.id;
     if (!id) {
@@ -427,16 +452,6 @@ export async function saveInvoice(
       if (!before) throw new UserError(messages.trash.notFound);
       if (before.status !== "draft") throw new UserError(t.locked);
       await tx.update(i).set(values).where(eq(i.id, id));
-      await tx
-        .update(s.invoiceItems)
-        .set({ deletedAt: new Date() })
-        .where(
-          and(
-            eq(s.invoiceItems.ownerId, ownerId),
-            eq(s.invoiceItems.invoiceId, id),
-            isNull(s.invoiceItems.deletedAt),
-          ),
-        );
       await logActivity(tx, ownerId, {
         entityType: "invoice",
         entityId: id,
@@ -448,12 +463,136 @@ export async function saveInvoice(
       });
     }
     const invoiceId = id;
-    await tx
-      .insert(s.invoiceItems)
-      .values(lines.map((l) => ({ ownerId, invoiceId, isDemo: opts.isDemo ?? false, ...l })));
+    const existing = new Set(
+      (
+        await tx
+          .select({ id: s.invoiceItems.id })
+          .from(s.invoiceItems)
+          .where(and(live(s.invoiceItems, ownerId), eq(s.invoiceItems.invoiceId, invoiceId)))
+      ).map((r) => r.id),
+    );
+    const itemIds: string[] = [];
+    for (const [n, l] of lines.entries()) {
+      const keepId = v.id ? v.items[n]?.id : "";
+      if (keepId && existing.has(keepId)) {
+        existing.delete(keepId);
+        await tx.update(s.invoiceItems).set(l).where(eq(s.invoiceItems.id, keepId));
+        itemIds.push(keepId);
+      } else {
+        const [row] = await tx
+          .insert(s.invoiceItems)
+          .values({ ownerId, invoiceId, ...l })
+          .returning({ id: s.invoiceItems.id });
+        itemIds.push(row!.id);
+      }
+    }
+    if (existing.size) {
+      const removed = [...existing];
+      await tx
+        .update(s.invoiceItems)
+        .set({ deletedAt: new Date() })
+        .where(inArray(s.invoiceItems.id, removed));
+      await unbill(tx, ownerId, removed);
+    }
     await refreshInvoice(tx, ownerId, invoiceId);
     await notificationsStale(tx, ownerId);
-    return invoiceId;
+    return { invoiceId, itemIds };
+  }
+}
+
+/** Time and revisions billed on these lines become unbilled again. */
+async function unbill(tx: Tx, ownerId: string, itemIds: string[]) {
+  if (!itemIds.length) return;
+  for (const table of [s.timeEntries, s.revisions]) {
+    await tx
+      .update(table)
+      .set({ invoiceItemId: null })
+      .where(and(eq(table.ownerId, ownerId), inArray(table.invoiceItemId, itemIds)));
+  }
+}
+
+export type DraftLine = {
+  projectId: string;
+  description: string;
+  qtyMilli: number;
+  unitMinor: bigint;
+};
+
+/**
+ * Adds lines to the client's newest draft invoice in `currency`, or starts a new draft.
+ * `link` runs in the same transaction with the new line ids (to mark time or revisions billed);
+ * if it throws, nothing is saved. Returns the invoice id and number.
+ */
+export async function addToDraft(
+  ownerId: string,
+  draft: { clientId: string; currency: Currency; lines: DraftLine[] },
+  link: (tx: Tx, itemIds: string[]) => Promise<void>,
+) {
+  const [current] = await db
+    .select({ id: i.id })
+    .from(i)
+    .where(
+      and(
+        live(i, ownerId),
+        eq(i.clientId, draft.clientId),
+        eq(i.currency, draft.currency),
+        eq(i.status, "draft"),
+      ),
+    )
+    .orderBy(desc(i.createdAt))
+    .limit(1);
+  const added = draft.lines.map((l) => ({
+    id: "",
+    projectId: l.projectId,
+    description: l.description,
+    qty: formatQty(l.qtyMilli),
+    unit: minorToInput(l.unitMinor, draft.currency),
+  }));
+
+  let input: z.output<typeof invoiceInput>;
+  if (current) {
+    const inv = await getInvoice(ownerId, current.id);
+    if (!inv) throw new UserError(messages.trash.notFound);
+    const base = invoiceToInput(inv);
+    input = {
+      ...base,
+      id: inv.id,
+      taxLabel: base.taxLabel ?? "",
+      taxPercent: base.taxPercent ?? "",
+      paymentProfileId: base.paymentProfileId ?? "",
+      notes: base.notes ?? "",
+      rateToBdt: base.rateToBdt ?? "",
+      rateToReporting: base.rateToReporting ?? "",
+      rateManual: base.rateManual ?? false,
+      items: [
+        ...base.items.map((x) => ({ ...x, id: x.id ?? "", projectId: x.projectId ?? "" })),
+        ...added,
+      ],
+    };
+  } else {
+    const business = await getBusiness(ownerId);
+    const today = todayKey();
+    input = {
+      clientId: draft.clientId,
+      currency: draft.currency,
+      issueDate: today,
+      dueDate: addDays(today, business.invoiceDueDays),
+      taxLabel: "",
+      taxPercent: "",
+      paymentProfileId: business.defaultPaymentProfileId,
+      notes: "",
+      rateToBdt: "",
+      rateToReporting: "",
+      rateManual: false,
+      items: added,
+    };
+  }
+  const prepared = await prepareInvoice(ownerId, input);
+  return db.transaction(async (tx) => {
+    const { invoiceId, itemIds } = await writeInvoice(tx, ownerId, input, prepared, {});
+    await link(tx, itemIds.slice(itemIds.length - added.length));
+    const [row] = await tx.select({ number: i.number }).from(i).where(eq(i.id, invoiceId));
+    return { invoiceId, number: row!.number };
   });
 }
 
@@ -485,6 +624,17 @@ export async function setInvoiceStatus(ownerId: string, id: string, to: "sent" |
       })
       .where(eq(i.id, id));
     if (to === "sent") await refreshInvoice(tx, ownerId, id);
+    if (to === "void") {
+      const items = await tx
+        .select({ id: s.invoiceItems.id })
+        .from(s.invoiceItems)
+        .where(and(eq(s.invoiceItems.ownerId, ownerId), eq(s.invoiceItems.invoiceId, id)));
+      await unbill(
+        tx,
+        ownerId,
+        items.map((x) => x.id),
+      );
+    }
     await logActivity(tx, ownerId, {
       entityType: "invoice",
       entityId: id,
@@ -510,6 +660,7 @@ export function invoiceToInput(inv: InvoiceDetail): InvoiceInput {
     rateToReporting: inv.currency === inv.reportingCurrency ? "" : inv.rateToReporting,
     rateManual: inv.rateManual,
     items: inv.items.map((x) => ({
+      id: x.id,
       projectId: x.projectId ?? "",
       description: x.description,
       qty: formatQty(x.qtyMilli),
@@ -535,7 +686,7 @@ export async function copyInvoice(ownerId: string, id: string) {
     taxPercent: input.taxPercent ?? "",
     paymentProfileId: input.paymentProfileId ?? "",
     notes: input.notes ?? "",
-    items: input.items.map((x) => ({ ...x, projectId: x.projectId ?? "" })),
+    items: input.items.map((x) => ({ ...x, id: "", projectId: x.projectId ?? "" })),
   });
 }
 

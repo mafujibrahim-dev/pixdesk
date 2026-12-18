@@ -44,3 +44,12 @@ export const timeEntryInput = z
 export type TimeEntryInput = z.input<typeof timeEntryInput>;
 
 export const timeIdInput = z.object({ id: z.uuid() });
+
+/** Bill a project's unbilled time onto the client's draft invoice. */
+export const billTimeInput = z.object({
+  projectId: z.uuid(),
+  by: z.enum(["task", "total"]).default("task"),
+  /** Rate per hour in the project's currency, as typed. */
+  rate: z.string().trim().min(1, messages.hourly.rateRequired).max(20),
+});
+export type BillTimeInput = z.input<typeof billTimeInput>;

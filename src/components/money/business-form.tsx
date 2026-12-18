@@ -38,6 +38,7 @@ export function BusinessForm({
         taxId: v.taxId,
         invoicePrefix: v.invoicePrefix.toUpperCase(),
         invoiceDueDays: v.invoiceDueDays,
+        workHoursPerDay: v.workHoursPerDay,
         invoiceFooter: v.invoiceFooter,
         defaultPaymentProfileId: v.defaultPaymentProfileId,
       });
@@ -131,6 +132,22 @@ export function BusinessForm({
           max={120}
           value={v.invoiceDueDays}
           onChange={(e) => set("invoiceDueDays", Number(e.target.value))}
+        />
+      </Field>
+      <Field
+        label={t.workHours}
+        htmlFor="biz-hours"
+        error={errors.workHoursPerDay}
+        hint={t.workHoursHint}
+      >
+        <Input
+          id="biz-hours"
+          type="number"
+          min={0.5}
+          max={16}
+          step={0.5}
+          value={v.workHoursPerDay}
+          onChange={(e) => set("workHoursPerDay", Number(e.target.value))}
         />
       </Field>
       <Field label={t.defaultProfile} htmlFor="biz-profile" className="sm:col-span-2">

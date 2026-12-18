@@ -1,5 +1,5 @@
 import "server-only";
-import { aliasedTable, and, desc, eq, gte, lte, sql } from "drizzle-orm";
+import { aliasedTable, and, desc, eq, gte, lt, lte, sql } from "drizzle-orm";
 import {
   conversionBySource,
   feesByProfile,
@@ -7,6 +7,7 @@ import {
   previousPeriod,
   retention,
   revenueByMonth,
+  ratePerHour,
   splitFees as split,
   sumBy,
   totals,
@@ -16,7 +17,10 @@ import {
 } from "@/lib/analytics";
 import { messages } from "@/lib/i18n";
 import type { Currency } from "@/lib/money";
-import { todayKey } from "@/lib/time";
+import { fromLocalInput } from "@/lib/format";
+import { availableSeconds } from "@/lib/hourly";
+import { monthRange } from "@/lib/date-range";
+import { DEFAULT_WORK_DAYS, localDayBounds, todayKey } from "@/lib/time";
 import { db, live, schema as s } from "./core";
 import { reportingCurrency } from "./fx";
 
@@ -107,10 +111,85 @@ const str = (rows: { key: string; value: bigint }[]) =>
 export type AnalyticsData = Awaited<ReturnType<typeof loadAnalytics>>;
 
 /** Everything the Analytics page shows, in both ৳ and the reporting currency. */
+const dayStart = (day: string) => localDayBounds(fromLocalInput(`${day}T12:00`)!).start;
+const dayEnd = (day: string) => localDayBounds(fromLocalInput(`${day}T12:00`)!).end;
+
+/** Finished time started between two Dhaka days, per client and per service type. */
+async function loadHours(ownerId: string, from: string, to: string) {
+  const te = s.timeEntries;
+  const rows = await db
+    .select({
+      clientId: s.projects.clientId,
+      clientName: s.clients.name,
+      serviceType: s.projects.serviceType,
+      seconds: sql<number>`coalesce(sum(${te.seconds}), 0)::int`,
+    })
+    .from(te)
+    .innerJoin(s.projects, eq(s.projects.id, te.projectId))
+    .innerJoin(s.clients, eq(s.clients.id, s.projects.clientId))
+    .where(
+      and(
+        live(te, ownerId),
+        sql`${te.endedAt} is not null`,
+        gte(te.startedAt, dayStart(from)),
+        lt(te.startedAt, dayEnd(to)),
+      ),
+    )
+    .groupBy(s.projects.clientId, s.clients.name, s.projects.serviceType);
+  const byClient = new Map<string, { label: string; seconds: number }>();
+  const byService = new Map<string, { label: string; seconds: number }>();
+  for (const r of rows) {
+    const c = byClient.get(r.clientId) ?? { label: r.clientName, seconds: 0 };
+    c.seconds += r.seconds;
+    byClient.set(r.clientId, c);
+    const key = r.serviceType ?? t.noService;
+    const sv = byService.get(key) ?? { label: key, seconds: 0 };
+    sv.seconds += r.seconds;
+    byService.set(key, sv);
+  }
+  return { byClient, byService };
+}
+
+/** This month: hours logged (and billable) against the hours you can work. */
+async function loadCapacity(ownerId: string, today: string) {
+  const te = s.timeEntries;
+  const month = monthRange(today.slice(0, 7));
+  const [[settings], [logged]] = await Promise.all([
+    db
+      .select({ workDays: s.settings.workDays, minutes: s.settings.workMinutesPerDay })
+      .from(s.settings)
+      .where(eq(s.settings.ownerId, ownerId)),
+    db
+      .select({
+        total: sql<number>`coalesce(sum(${te.seconds}), 0)::int`,
+        billable: sql<number>`coalesce(sum(${te.seconds}) filter (where ${te.billable}), 0)::int`,
+      })
+      .from(te)
+      .where(
+        and(
+          live(te, ownerId),
+          sql`${te.endedAt} is not null`,
+          gte(te.startedAt, dayStart(month.from)),
+          lt(te.startedAt, dayEnd(month.to)),
+        ),
+      ),
+  ]);
+  const workDays = settings?.workDays ?? [...DEFAULT_WORK_DAYS];
+  const minutes = settings?.minutes ?? 360;
+  return {
+    month: today.slice(0, 7),
+    logged: logged?.total ?? 0,
+    billable: logged?.billable ?? 0,
+    available: availableSeconds(month.from, month.to, workDays, minutes),
+    availableSoFar: availableSeconds(month.from, today, workDays, minutes),
+    minutesPerDay: minutes,
+  };
+}
+
 export async function loadAnalytics(ownerId: string, from: string, to: string) {
   const reporting = await reportingCurrency(ownerId);
   const prev = previousPeriod(from, to);
-  const [payments, previous, allTime, leads, expenseRows] = await Promise.all([
+  const [payments, previous, allTime, leads, expenseRows, hours, capacity] = await Promise.all([
     loadPayments(ownerId, { from, to }, reporting),
     loadPayments(ownerId, prev, reporting),
     loadPayments(ownerId, null, reporting),
@@ -124,6 +203,8 @@ export async function loadAnalytics(ownerId: string, from: string, to: string) {
       .where(
         and(live(s.expenses, ownerId), gte(s.expenses.spentOn, from), lte(s.expenses.spentOn, to)),
       ),
+    loadHours(ownerId, from, to),
+    loadCapacity(ownerId, todayKey()),
   ]);
   const months = monthsBetween(from, to);
   const ret = retention(
@@ -173,6 +254,17 @@ export async function loadAnalytics(ownerId: string, from: string, to: string) {
         ),
       ),
       fees: str(feesByProfile(payments, unit, t.unknown)),
+      hourlyByClient: ratePerHour(payments, hours.byClient, (p) => p.clientId, unit).map((r) => ({
+        key: r.key,
+        value: r.value.toString(),
+        seconds: r.seconds,
+      })),
+      hourlyByService: ratePerHour(
+        payments,
+        hours.byService,
+        (p) => p.serviceType ?? t.noService,
+        unit,
+      ).map((r) => ({ key: r.key, value: r.value.toString(), seconds: r.seconds })),
       lifetime: str(
         sumBy(
           allTime,
@@ -194,5 +286,6 @@ export async function loadAnalytics(ownerId: string, from: string, to: string) {
     rep: byUnit("rep"),
     retention: ret,
     conversion: conversionBySource(leads, from, to, t.unknown),
+    capacity,
   };
 }
