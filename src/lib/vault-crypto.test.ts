@@ -33,7 +33,10 @@ describe("acceptance: vault secrets are encrypted (AES-256-GCM) and never stored
     expect(() =>
       decrypt(stored, [k1], aadFor("11111111-1111-1111-1111-111111111111", "notes")),
     ).toThrow();
-    const flipped = stored.slice(0, -2) + (stored.endsWith("A") ? "B" : "A") + stored.slice(-1);
+    // Change the second-to-last character to a different one (it carries tag bits).
+    const at = stored.length - 2;
+    const flipped = stored.slice(0, at) + (stored[at] === "A" ? "B" : "A") + stored.slice(at + 1);
+    expect(flipped).not.toBe(stored);
     expect(() => decrypt(flipped, [k1], aad)).toThrow();
   });
   it("picks the key by version, for rotation", () => {
