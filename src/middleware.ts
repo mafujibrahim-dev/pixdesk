@@ -11,7 +11,16 @@ const ALLOWED_PATHS: Record<AccessState, (path: string) => boolean> = {
   ok: (p) => !["/login", "/login/mfa", "/setup-2fa", "/not-allowed"].includes(p),
 };
 
+/**
+ * Machine endpoints check their own credentials (API key, link token, Telegram secret, cron
+ * secret) and answer in JSON, so they skip the session check. src/lib/api-guard.test.ts fails if
+ * a route under src/app/api doesn't call one of those checks.
+ */
+const SELF_AUTH_PREFIX = "/api/";
+
 export async function middleware(request: NextRequest) {
+  if (request.nextUrl.pathname.startsWith(SELF_AUTH_PREFIX)) return NextResponse.next();
+
   let response = NextResponse.next({ request });
 
   const supabase = createServerClient(

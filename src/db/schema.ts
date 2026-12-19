@@ -390,6 +390,8 @@ export const activityLog = pgTable(
     after: jsonb("after"),
     /** Human-readable line: "Client A: Opportunity → New lead" */
     summary: text("summary").notNull(),
+    /** Where a change came from when not the app itself: "API: n8n", "Telegram", "Lead inbox: …". */
+    source: text("source"),
   },
   (t) => [
     index("activity_log_entity_idx").on(t.entityType, t.entityId, t.createdAt),
@@ -770,4 +772,34 @@ export const backups = pgTable(
     rowCounts: jsonb("row_counts").notNull(),
   },
   (t) => [index("backups_owner_idx").on(t.ownerId, t.createdAt), ownerPolicy("backups")],
+).enableRLS();
+
+/* ------------------------------------------------------------------ */
+/* Automation (Phase 4)                                                */
+/* ------------------------------------------------------------------ */
+
+/** Personal API keys. Only a SHA-256 hash is stored; the key is shown once when created. */
+export const apiKeys = pgTable(
+  "api_keys",
+  {
+    ...baseColumns(),
+    name: text("name").notNull(),
+    /** The key's first characters ("pdk_AbCd1234"), to tell keys apart. Not secret. */
+    prefix: text("prefix").notNull(),
+    /** Hex SHA-256 of the whole key. */
+    hash: text("hash").notNull(),
+    /** "<resource>:<read|write>", e.g. "tasks:write". Write includes read. */
+    scopes: text("scopes")
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("api_keys_hash_idx").on(t.hash),
+    index("api_keys_owner_idx").on(t.ownerId, t.createdAt),
+    ownerPolicy("api_keys"),
+  ],
 ).enableRLS();

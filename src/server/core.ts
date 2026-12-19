@@ -6,6 +6,7 @@ import type { z } from "zod";
 import { db, schema } from "@/db";
 import { requireOwner } from "@/lib/auth/session";
 import { messages } from "@/lib/i18n";
+import { currentSource } from "./context";
 
 export { db, schema };
 export type Db = typeof db;
@@ -42,12 +43,15 @@ export type EntityType =
   | "template"
   | "vault";
 
+/** Activity rows can also be about things that never go to Trash (keys, webhooks, imports). */
+export type ActivityEntity = EntityType | "api_key" | "webhook" | "inbound_link" | "import";
+
 /** Writes one activity-log row. `summary` follows "Entity: Before → After". */
 export async function logActivity(
   tx: DbOrTx,
   ownerId: string,
   entry: {
-    entityType: EntityType;
+    entityType: ActivityEntity;
     entityId: string;
     action: string;
     summary: string;
@@ -65,6 +69,7 @@ export async function logActivity(
     before: entry.before === undefined ? null : entry.before,
     after: entry.after === undefined ? null : entry.after,
     summary: entry.summary,
+    source: currentSource(),
   });
 }
 

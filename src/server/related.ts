@@ -96,7 +96,14 @@ export async function addLink(
   });
 }
 
-export type ActivityItem = { id: string; summary: string; createdAt: Date; entityType: string };
+export type ActivityItem = {
+  id: string;
+  summary: string;
+  createdAt: Date;
+  entityType: string;
+  /** "API: n8n", "Telegram"… null for changes made in the app. */
+  source: string | null;
+};
 
 /**
  * Activity feed. With `clientId`: the client, its projects, and their notes/links/tasks
@@ -132,7 +139,13 @@ export async function listActivity(
     scope = or(...conditions);
   }
   return db
-    .select({ id: a.id, summary: a.summary, createdAt: a.createdAt, entityType: a.entityType })
+    .select({
+      id: a.id,
+      summary: a.summary,
+      createdAt: a.createdAt,
+      entityType: a.entityType,
+      source: a.source,
+    })
     .from(a)
     .where(and(eq(a.ownerId, ownerId), scope))
     .orderBy(desc(a.createdAt))

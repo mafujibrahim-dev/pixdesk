@@ -1,6 +1,7 @@
 import {
   Building2,
   DatabaseBackup,
+  KeyRound,
   LayoutTemplate,
   Percent,
   Trash2,
@@ -28,6 +29,12 @@ const SECTIONS: { href: string; icon: LucideIcon; title: string; body: string }[
     icon: DatabaseBackup,
     title: messages.data.title,
     body: messages.data.settingsBody,
+  },
+  {
+    href: "/settings/api",
+    icon: KeyRound,
+    title: messages.api.title,
+    body: messages.api.settingsBody,
   },
   { href: "/settings/trash", icon: Trash2, title: messages.trash.title, body: t.trashBody },
 ];

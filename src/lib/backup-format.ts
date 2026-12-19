@@ -33,6 +33,7 @@ export const BACKUP_TABLES = [
   "vault_entries",
   "activity_log",
   "notifications",
+  "api_keys",
 ] as const;
 export type BackupTable = (typeof BACKUP_TABLES)[number];
 export const NOT_BACKED_UP = ["backups"] as const;
