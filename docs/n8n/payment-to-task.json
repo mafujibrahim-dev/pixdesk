@@ -1,0 +1,133 @@
+{
+  "name": "PixDesk: payment received → thank-you task",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "pixdesk-payment",
+        "responseMode": "onReceived",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "id": "6c1f6d3e-0d5e-4d1e-9b52-1a7f3f0e0001",
+      "name": "PixDesk webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "6c1f6d3e-0d5e-4d1e-9b52-1a7f3f0e00aa"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Webhook node: Options → Raw Body on. Self-hosted n8n: set NODE_FUNCTION_ALLOW_BUILTIN=crypto.\nconst crypto = require('crypto');\nconst secret = 'whsec_…'; // your signing secret\nconst header = $input.first().json.headers['pixdesk-signature'] ?? '';\nconst raw = (await this.helpers.getBinaryDataBuffer(0, 'data')).toString('utf8');\nconst parts = Object.fromEntries(header.split(',').map((p) => p.trim().split('=')));\nconst expected = crypto.createHmac('sha256', secret).update(parts.t + '.' + raw).digest('hex');\nconst fresh = Math.abs(Date.now() / 1000 - Number(parts.t)) < 300;\nconst given = Buffer.from(parts.v1 ?? '', 'hex');\nconst ok = given.length === 32 && crypto.timingSafeEqual(given, Buffer.from(expected, 'hex'));\nif (!fresh || !ok) throw new Error('Not a valid PixDesk webhook');\nreturn [{ json: JSON.parse(raw) }];"
+      },
+      "id": "6c1f6d3e-0d5e-4d1e-9b52-1a7f3f0e0002",
+      "name": "Check signature",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.type }}",
+              "rightValue": "payment.received",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "6c1f6d3e-0d5e-4d1e-9b52-1a7f3f0e0003",
+      "name": "Payment received?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        480,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://YOUR-PIXDESK-ADDRESS/api/v1/tasks",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"title\": \"Thank-you message to {{ $json.data.clientName }}\",\n  \"projectId\": {{ JSON.stringify($json.data.projectId) }},\n  \"dueAt\": \"{{ $now.plus({ days: 1 }).toFormat('yyyy-MM-dd') }}\",\n  \"priority\": \"medium\"\n}",
+        "options": {}
+      },
+      "id": "6c1f6d3e-0d5e-4d1e-9b52-1a7f3f0e0004",
+      "name": "Create task in PixDesk",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        -80
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "PixDesk API key"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "PixDesk webhook": {
+      "main": [
+        [
+          {
+            "node": "Check signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check signature": {
+      "main": [
+        [
+          {
+            "node": "Payment received?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Payment received?": {
+      "main": [
+        [
+          {
+            "node": "Create task in PixDesk",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

@@ -58,7 +58,7 @@ test.describe("Phase 4 acceptance", () => {
       await page.getByRole("button", { name: "New key" }).click();
       const dialog = page.getByRole("dialog");
       await dialog.getByLabel("Name").fill(keyName);
-      for (const resource of ["Clients", "Projects", "Tasks"]) {
+      for (const resource of ["Clients", "Projects", "Tasks", "Payments"]) {
         await dialog.getByRole("radiogroup", { name: resource }).getByText("Write").click();
       }
       await dialog.getByRole("button", { name: "Create key" }).click();
@@ -89,7 +89,12 @@ test.describe("Phase 4 acceptance", () => {
       const auth = { Authorization: `Bearer ${key}` };
       const me = await request.get("/api/v1/me", { headers: auth });
       expect(me.status()).toBe(200);
-      expect((await me.json()).scopes).toEqual(["clients:write", "projects:write", "tasks:write"]);
+      expect((await me.json()).scopes).toEqual([
+        "clients:write",
+        "projects:write",
+        "tasks:write",
+        "payments:write",
+      ]);
 
       // Create a client, a project and a task through the API.
       const client = await request.post("/api/v1/clients", {
@@ -120,9 +125,40 @@ test.describe("Phase 4 acceptance", () => {
         data: { title: `${name} task`, projectId: (await project.json()).id, dueAt: "2026-12-31" },
       });
       expect(task.status()).toBe(201);
+      const projectId = (await project.json()).id as string;
+
+      // Spec acceptance, the way the n8n workflow does it: a payment is logged, the webhook gets
+      // a signed payment.received, and the receiver creates a task through the API.
+      const payment = await request.post("/api/v1/payments", {
+        headers: auth,
+        data: { clientId, projectId, gross: "300.00", currency: "USD" },
+      });
+      expect(payment.status()).toBe(201);
+      await expect
+        .poll(() => hooks.got.find((r) => r.headers["pixdesk-event"] === "payment.received"), SLOW)
+        .toBeTruthy();
+      const received = hooks.got.find((r) => r.headers["pixdesk-event"] === "payment.received")!;
+      expect(signedBy(received, secret)).toBe(true);
+      const event = JSON.parse(received.body) as {
+        data: { clientName: string; projectId: string; gross: { amount: string } };
+      };
+      expect(event.data.gross.amount).toBe("300.00");
+      const thanks = await request.post("/api/v1/tasks", {
+        headers: auth,
+        data: {
+          title: `Thank-you message to ${event.data.clientName}`,
+          projectId: event.data.projectId,
+          dueAt: "2026-12-31",
+        },
+      });
+      expect(thanks.status()).toBe(201);
+      const tasks = await request.get(`/api/v1/tasks?projectId=${projectId}`, { headers: auth });
+      expect((await tasks.json()).data.map((x: { title: string }) => x.title)).toContain(
+        `Thank-you message to ${name}`,
+      );
 
       // Out of scope, and bad input.
-      expect((await request.get("/api/v1/payments", { headers: auth })).status()).toBe(403);
+      expect((await request.get("/api/v1/invoices", { headers: auth })).status()).toBe(403);
       const bad = await request.post("/api/v1/tasks", { headers: auth, data: { title: "" } });
       expect(bad.status()).toBe(422);
 

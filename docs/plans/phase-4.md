@@ -1,6 +1,7 @@
 # Phase 4 plan: Automation
 
-Status: **draft for review**. No code until "go".
+Status: **built** (4a–4f, approved with the recommended answers on 2026-12-19). 4g (live deploy,
+real Telegram bot, n8n run) waits for the hosting choice: Railway or cPanel "Setup Node.js App".
 
 Scope from the spec: REST API + API keys, HMAC-signed outgoing webhooks, incoming lead webhook,
 Telegram bot + daily digest, CSV import, PWA. Optional in the spec: Google Calendar one-way sync.

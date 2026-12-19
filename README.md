@@ -1,8 +1,9 @@
 # PixDesk
 
 Private freelance business OS for one user: clients and pipeline, projects and tasks, time
-tracking, invoices, payments with fee and FX breakdown to BDT, an encrypted access vault, and
-analytics.
+tracking, invoices, payments with fee and FX breakdown to BDT, an encrypted access vault,
+analytics, and automation (REST API, signed webhooks for n8n, a lead inbox, a Telegram bot, CSV
+import, an installable app).
 
 ## Requirements
 
@@ -22,15 +23,17 @@ analytics.
 
 2. **Create `.env.local`** from `.env.example` and fill in:
 
-   | Variable                                                    | Where to find it                                           |
-   | ----------------------------------------------------------- | ---------------------------------------------------------- |
-   | `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Supabase → Project Settings → API                          |
-   | `SUPABASE_SERVICE_ROLE_KEY`                                 | Same page. Server/scripts only; never expose it            |
-   | `DATABASE_URL`                                              | Database → Connect → Transaction pooler (port 6543)        |
-   | `DIRECT_DATABASE_URL`                                       | Database → Connect → Session pooler or direct (port 5432)  |
-   | `ALLOWED_EMAIL`                                             | The only email allowed to sign in                          |
-   | `NEXT_PUBLIC_APP_URL`                                       | `http://localhost:3000` locally; your domain in production |
-   | `VAULT_KEY`, `VAULT_KEY_VERSION`                            | Made by `pnpm vault:init` (see below)                      |
+   | Variable                                                         | Where to find it                                           |
+   | ---------------------------------------------------------------- | ---------------------------------------------------------- |
+   | `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`      | Supabase → Project Settings → API                          |
+   | `SUPABASE_SERVICE_ROLE_KEY`                                      | Same page. Server/scripts only; never expose it            |
+   | `DATABASE_URL`                                                   | Database → Connect → Transaction pooler (port 6543)        |
+   | `DIRECT_DATABASE_URL`                                            | Database → Connect → Session pooler or direct (port 5432)  |
+   | `ALLOWED_EMAIL`                                                  | The only email allowed to sign in                          |
+   | `NEXT_PUBLIC_APP_URL`                                            | `http://localhost:3000` locally; your domain in production |
+   | `VAULT_KEY`, `VAULT_KEY_VERSION`                                 | Made by `pnpm vault:init` (see below)                      |
+   | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `TELEGRAM_MODE` | Optional: `pnpm telegram:init` (see Telegram below)        |
+   | `CRON_SECRET`                                                    | Optional: `pnpm cron:init` (see Background jobs below)     |
 
    Shortcut for the three trickiest values: `pnpm setup:env` asks for the Transaction pooler string
    (as copied, with `[YOUR-PASSWORD]` in it), your database password and your email, fills in both
@@ -95,17 +98,70 @@ analytics.
   of its day (or the one you type), so old totals never change. Invoices are numbered PIX-2027-001
   (restarting each year): download the PDF, send it yourself, click **Mark sent**. Overdue invoices
   show in the bell and on the dashboard. **Retainers** (Invoices → Retainers) make a draft invoice on
-  their day each month, and monthly **expenses** log a copy, both when you open the app (missed
+  their day each month, and monthly **expenses** log a copy, both from the background jobs (missed
   months are caught up). Deleting the newest invoice for good (Trash) gives its number back.
 - **Analytics:** revenue by month, platform, client and service; fees by platform; client lifetime
   value; retention; lead conversion by source; effective hourly rate by client and service; capacity.
 - **Demo data and your own rows:** `db:unseed` refuses while you have real invoices or payments on
   a demo client (they'd be deleted with it). Delete or move them first.
 - **Bell:** tasks due today (high/urgent flagged red), overdue tasks, follow-ups, overdue invoices,
-  deadlines (the work day before, on the day and when passed) and forgotten timers. They're checked
-  when you open a page (at most every 5 minutes, and right after you change a task, project or
-  follow-up). Telegram reminders come in Phase 4.
+  deadlines (the work day before, on the day and when passed), forgotten timers, new leads from the
+  lead inbox and paused webhooks. Checked every minute by the background jobs and when you open a
+  page. Chosen kinds also go to Telegram.
 - **Delete** moves things to Settings → Trash for 30 days, with Undo right after.
+
+## Automation
+
+- **REST API** (Settings → API): make a personal key with only the scopes it needs (for example
+  `tasks:write` and `payments:read`). The key (`pdk_…`) is shown once; only its hash is stored.
+  Endpoints under `/api/v1` for clients, projects, tasks, payments and invoices, with examples on
+  the settings page and an OpenAPI file at `/api/v1/openapi.json`. Send
+  `Authorization: Bearer pdk_…`. Money is `{ "amount": "500.00", "currency": "USD" }`, days are
+  `YYYY-MM-DD` (Dhaka), times ISO UTC; lists return `{ data, nextCursor, total }`. Writes follow
+  the app's own rules (duplicate clients → 409, fee and FX snapshots, invoice numbers) and show
+  "via API: <key name>" in the activity log. 120 calls a minute per key.
+- **Webhooks** (Settings → Webhooks): `client.created`, `client.stage_changed`,
+  `project.status_changed`, `task.completed`, `task.overdue`, `invoice.sent`, `invoice.paid`,
+  `payment.received`. The body is `{ id, type, createdAt, data, previous? }`, where `data` is the
+  object as the API returns it. Each request is signed:
+  `PixDesk-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<raw body>" with your secret>`;
+  reject it if `t` is more than 5 minutes off. Test vector: secret `whsec_test`, t `1766000000`,
+  body `{"id":"evt"}` → `da6897ec4538c0898757bbe72c27d0564d69a775605fcd7eabe81a34ea895dbf`. Failed
+  deliveries retry after 1 min, 5 min, 30 min, 2 h and 12 h; after 24 hours of failures the webhook
+  is paused (bell + Telegram) and keeps queueing until you resume it. The settings page has the
+  delivery log, Resend, Send test, and an n8n Code node that checks the signature.
+- **n8n:** import `docs/n8n/payment-to-task.json` (payment received → "Thank-you message" task):
+  turn on the Webhook node's Raw Body, paste your signing secret into the Code node (self-hosted
+  n8n needs `NODE_FUNCTION_ALLOW_BUILTIN=crypto`), add a Header Auth credential
+  `Authorization: Bearer pdk_…` named "PixDesk API key", put your PixDesk address in the HTTP
+  Request node, then add the n8n webhook URL in PixDesk → Settings → Webhooks.
+- **Lead inbox** (Settings → Integrations): a secret link per source (website form, Calendly, n8n).
+  Posts (JSON or a plain HTML form; Calendly bookings are recognised) become a New lead with a
+  follow-up today (or the booked call time), a first note with everything sent, and a bell alert;
+  someone you already have gets a note instead. A ready HTML form is shown with the link (hidden
+  `_hp` field against bots, `_redirect` for your thank-you page). 20 posts an hour per link.
+- **Calendar feed** (same page): a secret `.ics` link of deadlines, tasks, follow-ups and money due.
+  Google Calendar → Other calendars → From URL. Anyone with the link can read the titles: make a new
+  link to cut it off.
+- **Telegram:** create a bot with @BotFather, then double-click `scripts\telegram-init.cmd` (or
+  `pnpm telegram:init`) and paste the token; restart PixDesk, open Settings → Telegram and click
+  "Link my chat". You get a 9:00 Dhaka digest (editable days; days off only when something is
+  overdue), instant alerts for the kinds you pick (held 22:00–08:00), and `/today`, `/task Send
+audit to Acme tomorrow`, `/lead Jane jane@shop.com`, `/paid acme $500` (shows the fees and net
+  in ৳, logs only when you tap Confirm). The bot answers only your linked chat. On your PC it polls
+  Telegram (`TELEGRAM_MODE=polling`); the live server uses a webhook (`TELEGRAM_MODE=webhook`).
+  Only one of them can receive messages, so the PC stops polling once the live webhook is set.
+- **CSV import** (Settings → Data → Import CSV): clients, projects or payments, up to 5,000 rows.
+  Columns are guessed (PixDesk's own export maps itself); "Check rows" shows what's ready, notes,
+  duplicates and errors before anything is saved. Each import can be undone for 30 days.
+- **Install the app:** Settings → Install the app (Chrome/Edge), or on iPhone Safari → Share → Add
+  to Home Screen. The service worker caches only static files; your data is never stored offline.
+- **Background jobs** run once a minute inside the server: reminders, retainers, repeating
+  expenses, the daily backup, `task.overdue`, webhook delivery and Telegram. Each job claims its
+  work in the database, so a second server (your PC and the live one) never doubles anything. For a
+  host that puts idle apps to sleep, `pnpm cron:init` sets `CRON_SECRET`; then call
+  `POST /api/cron` with `Authorization: Bearer <CRON_SECRET>` every few minutes (a cron job or an
+  n8n Schedule node). `SCHEDULER=off` turns the built-in ticker off.
 
 ## Tests
 
@@ -116,25 +172,31 @@ pnpm test:e2e      # browser tests on desktop + mobile
 
 The first e2e run needs Playwright's Chromium: `pnpm exec playwright install chromium`.
 
-Signed-in e2e tests (including the Phase 1–3 acceptance tests) need a one-time setup: double-click
+Signed-in e2e tests (including the Phase 1–4 acceptance tests) need a one-time setup: double-click
 `scripts\setup-e2e.cmd`. It asks for your password and one code from your phone, adds a second
 authenticator named **e2e** to your account, and saves `E2E_PASSWORD` and `E2E_TOTP_SECRET` to
 `.env.test.local` (git-ignored). Anyone with that file can sign in as you, so keep it to this PC;
 `scripts\remove-e2e.cmd` undoes it. When you sign in yourself, the 2FA page then shows an
 **Authenticator** picker: keep your phone's one selected. Without the file, those tests are skipped.
-The acceptance tests create clients, projects, a task, time, a vault entry and an invoice named
-"E2E …" and delete them for good afterwards (the test invoice's number is given back, so your
-numbering keeps no gap).
+The acceptance tests create clients, projects, tasks, time, a payment, a vault entry, an invoice,
+an API key, a webhook (to a receiver inside the test), a lead link and a CSV import, all named
+"E2E …", and delete them for good afterwards (the test invoice's number is given back, so your
+numbering keeps no gap). The e2e server runs with `TELEGRAM_MODE=off`.
 
 ## Deployment (Railway)
 
-1. New service → Deploy from repo. Railway detects the `Dockerfile`.
+1. New service → Deploy from repo, in the EU West region (close to the Supabase database in
+   Ireland). Railway detects the `Dockerfile`.
 2. Add all variables from `.env.example` (not the E2E ones), including `VAULT_KEY` and
-   `VAULT_KEY_VERSION`. Set the three `NEXT_PUBLIC_*` values as **build** variables too, because
-   Next.js bakes them into the browser bundle.
+   `VAULT_KEY_VERSION`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET` and
+   `TELEGRAM_MODE=webhook`. Set `NEXT_PUBLIC_APP_URL` to the live address. Set the three
+   `NEXT_PUBLIC_*` values as **build** variables too, because Next.js bakes them into the browser
+   bundle.
 3. Run migrations from your machine against production: `DIRECT_DATABASE_URL=… pnpm db:migrate`.
-4. Run `pnpm owner:create` once against production.
+4. Run `pnpm owner:create` once against production (skip it if you keep the same Supabase project).
 5. Add the production URL to Supabase → Authentication → URL Configuration.
+6. On start the server sets the Telegram webhook to `<NEXT_PUBLIC_APP_URL>/api/telegram`; your PC
+   then stops polling. Re-link your chat in Settings → Telegram if you used a different bot locally.
 
 ## Backups and restore
 

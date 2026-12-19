@@ -29,6 +29,8 @@ show a plan and wait for "go" before each phase.
 | E2E sign-in (one time)    | double-click `scripts/setup-e2e.cmd` (`remove-e2e.cmd` undoes it)   |
 | Vault key                 | `pnpm vault:init` (adds VAULT_KEY, never prints it), `vault:rotate` |
 | Local backup / restore    | `pnpm db:backup`, `pnpm db:restore <file> [--dry-run\|--replace]`   |
+| Telegram bot token        | double-click `scripts/telegram-init.cmd` (or `pnpm telegram:init`)  |
+| Cron secret (optional)    | `pnpm cron:init` (adds CRON_SECRET for `POST /api/cron`)            |
 
 ## This machine (Windows)
 
@@ -40,6 +42,10 @@ show a plan and wait for "go" before each phase.
   separate window with a `.cmd` (see `scripts/create-account.cmd`). Hidden prompts look frozen: show `*`.
 - Next `output: "standalone"` needs symlink rights; it's on only when `BUILD_STANDALONE=1` (Docker).
 - Dev server for the preview pane: `.claude/launch.json` (`pixdesk-dev`, port 3000).
+- The dev DB is in eu-west-1: a dropped connection can leave a transaction "idle in transaction"
+  for a few minutes (it clears itself). A Trash purge or save that hangs is usually that, not a bug.
+- Background code started from `instrumentation.ts` (ticker, Telegram poller) keeps the module it
+  started with: restart the dev server to test changes to it.
 
 ## Layout
 
@@ -51,16 +57,26 @@ show a plan and wait for "go" before each phase.
   `day.ts` (My Day/pipeline/reminder rules), `search-text.ts`, `fx.ts` (rates, fees, settle),
   `invoice.ts`, `recurring.ts` (monthly runs), `analytics.ts`, `timekeeping.ts`, `hourly.ts`,
   `revisions.ts`, `templates.ts`, `calendar.ts` (ranges, deadline reminder rule), `vault-crypto.ts`
-  (AES-256-GCM, unlock cookie), `backup-format.ts` (table order, CSV rules); pure, unit-tested.
-  `messages/en.ts` all UI text
+  (AES-256-GCM, unlock cookie), `backup-format.ts` (table order, CSV rules), Phase 4: `api-keys.ts`
+  - `api-scopes.ts` (browser-safe), `api-format.ts`, `api-routes.ts` (endpoint table), `webhooks.ts`
+  - `webhook-events.ts` (activity → event, signing, retries), `lead-inbox.ts`, `ics.ts`,
+    `telegram.ts` (commands, digest), `csv-parse.ts`, `import.ts`; pure, unit-tested.
+    `messages/en.ts` all UI text
 - Invoice PDFs: `src/server/invoice-pdf.tsx` (@react-pdf, in `serverExternalPackages`). Fonts in
   `assets/fonts` (Noto Sans Bengali for ৳; the Dockerfile copies `assets/`). Bangla conjuncts render
   imperfectly in react-pdf: keep invoice text English.
 - `src/server/` server-only data layer: `core.ts` (`action()` wrapper, `live()/owned()` owner scoping,
-  `logActivity`, `UserError`), one module per area, `actions/*` are the "use server" entry points
+  `logActivity`, `UserError`, `kickWebhooks`), one module per area, `actions/*` are the "use server"
+  entry points. Phase 4: `api/*` (REST resources + `router.ts`), `api-keys.ts`, `webhooks.ts`
+  (outbox dispatcher), `scheduler.ts` (ticker + `/api/cron`), `telegram.ts`, `inbox.ts` (lead links,
+  calendar feed), `import.ts`, `context.ts` (`withSource`: "via API/Telegram" on activity rows),
+  `payment-defaults.ts` (fee/currency defaults shared by API and Telegram)
+- `src/app/api/*` machine endpoints: `v1/[[...path]]`, `cron`, `hooks/lead/[token]`,
+  `calendar/[file]`, `telegram`. `src/instrumentation.ts` starts the ticker and the bot
 - `src/components/` UI by area (`clients/`, `projects/`, `tasks/`, `my-day/`, `shell/`, `ui/`)
 - `scripts/` CLI scripts (own DB client; never import `src/db`, which is server-only)
-- `e2e/phase{1,2,3}.spec.ts` acceptance tests; each makes its own "E2E …" client and purges it
+- `e2e/phase{1,2,3,4}.spec.ts` acceptance tests; each makes its own "E2E …" client and purges it
+- `docs/plans/` phase plans, `docs/n8n/` the importable n8n workflow
 
 ## Rules (from the spec — non-negotiable)
 
@@ -93,6 +109,15 @@ show a plan and wait for "go" before each phase.
 - **Backups:** a new owner-scoped table must be added to `BACKUP_TABLES` (parents first); a unit
   test fails otherwise. Daily backup claims `settings.backup_taken_on` by compare-and-set.
 - **UI text:** only in `messages/en.ts`. Empty states always have a CTA.
+- **`/api/*` routes** skip the session middleware and must check credentials themselves (API key,
+  link token, Telegram secret, cron secret); `src/lib/api-guard.test.ts` fails otherwise. New REST
+  endpoints go in `src/lib/api-routes.ts` and `HANDLERS` in `src/server/api/router.ts` (tested).
+- **Webhook events** come only from `logActivity` (outbox row in the same transaction, mapped by
+  `eventForActivity`). Bulk inserts (CSV import) bypass it on purpose. Never hold a transaction open
+  while doing slow work: claim rows (lease/compare-and-set), then work, then write.
+- **Secrets shown once:** API keys, webhook secrets and link tokens are stored as hashes (or
+  encrypted with VAULT_KEY for webhook secrets) and returned only by the create action.
+- **Relative times in client components** use `<Ago>` (server and browser render moments apart).
 
 ## Security decisions
 
@@ -138,3 +163,12 @@ show a plan and wait for "go" before each phase.
   private Storage bucket `backups` (newest 30, from the page-load sync), `db:backup`/`db:restore`
   (json_populate_recordset, value check in a transaction). New dependency: fflate. All 6 desktop e2e
   tests pass. The owner must keep `VAULT_KEY` in a password manager and Railway.
+- 2026-12-19 Phase 4 built (4a–4f): REST API (`pdk_` keys, SHA-256 hashed, scoped, 120/min),
+  signed webhooks (outbox via logActivity, Stripe-style HMAC, retries 1m→12h, pause after 24 h),
+  scheduler (in-process ticker every minute + optional `/api/cron`), lead inbox (secret links,
+  Calendly, duplicates → note), `.ics` calendar feed instead of Google OAuth, Telegram bot (polling
+  on PC, webhook live; one-time /start code; digest 09:00 work days + off days if overdue; quiet
+  22–08; /paid confirms before saving), CSV import (one transaction, undo), PWA (static-only cache).
+  No new packages. Migrations 0005–0010. Telegram tested end to end against a stand-in API
+  (`TELEGRAM_API_URL`); the real bot and n8n need the live deployment (4g, host not chosen yet:
+  Railway or cPanel Node 22).

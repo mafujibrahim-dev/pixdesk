@@ -7,3 +7,9 @@ coverage
 playwright-report
 test-results
 e2e
+.next-*
+.claude
+backups
+/Toggl_*.csv
+/toggl_*.zip
+/*.pdf
