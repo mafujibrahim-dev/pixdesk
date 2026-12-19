@@ -135,12 +135,10 @@ export async function clientOptions(ownerId: string) {
 export type SaveClientResult =
   { saved: true; id: string } | { saved: false; duplicates: DuplicateMatch[] };
 
-export async function saveClient(
-  ownerId: string,
-  v: z.output<typeof clientInput>,
-): Promise<SaveClientResult> {
+/** The row a client form input becomes (shared with CSV import). */
+export function clientValues(v: z.output<typeof clientInput>) {
   const phone = v.phone ? parsePhone(v.phone, v.phonePick || v.country) : null;
-  const values = {
+  return {
     name: v.name,
     company: v.company || null,
     website: v.website ? normalizeUrl(v.website) : null,
@@ -157,6 +155,13 @@ export async function saveClient(
     nextFollowUpAt: v.nextFollowUpAt ? fromLocalInput(v.nextFollowUpAt) : null,
     tags: parseTags(v.tags),
   };
+}
+
+export async function saveClient(
+  ownerId: string,
+  v: z.output<typeof clientInput>,
+): Promise<SaveClientResult> {
+  const values = clientValues(v);
 
   if (!v.confirmDuplicates) {
     const existing = await db

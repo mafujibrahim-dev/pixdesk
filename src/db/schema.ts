@@ -230,6 +230,8 @@ export const clients = pgTable(
     wonAt: timestamp("won_at", { withTimezone: true }),
     lostAt: timestamp("lost_at", { withTimezone: true }),
     /** Fake data from `pnpm db:seed`; removed by `pnpm db:unseed`. */
+    /** The CSV import that made this row (Undo import removes exactly these). */
+    importBatchId: uuid("import_batch_id"),
     isDemo: boolean("is_demo").notNull().default(false),
   },
   (t) => [
@@ -290,6 +292,8 @@ export const projects = pgTable(
     sourcePlatform: text("source_platform"),
     /** Card order inside a status column. */
     sortOrder: integer("sort_order").notNull().default(0),
+    /** The CSV import that made this row (Undo import removes exactly these). */
+    importBatchId: uuid("import_batch_id"),
     isDemo: boolean("is_demo").notNull().default(false),
   },
   (t) => [
@@ -629,6 +633,8 @@ export const payments = pgTable(
     netReportingMinor: minor("net_reporting_minor").notNull(),
     method: text("method"),
     note: text("note"),
+    /** The CSV import that made this row (Undo import removes exactly these). */
+    importBatchId: uuid("import_batch_id"),
     isDemo: boolean("is_demo").notNull().default(false),
   },
   (t) => [
@@ -867,6 +873,8 @@ export const webhookEvents = pgTable(
     /** For events that must fire once (task.overdue:<task>:<due>). */
     dedupeKey: text("dedupe_key"),
     fannedOutAt: timestamp("fanned_out_at", { withTimezone: true }),
+    /** A dispatcher is working on it until then (if it dies, another picks it up after). */
+    claimedUntil: timestamp("claimed_until", { withTimezone: true }),
   },
   (t) => [
     index("webhook_events_pending_idx").on(t.fannedOutAt, t.createdAt),
@@ -962,5 +970,23 @@ export const telegramPending = pgTable(
   (t) => [
     index("telegram_pending_owner_idx").on(t.ownerId, t.createdAt),
     ownerPolicy("telegram_pending"),
+  ],
+).enableRLS();
+
+/** One CSV import: what it made, so it can be undone (Settings → Data → Import). */
+export const importBatches = pgTable(
+  "import_batches",
+  {
+    ...baseColumns(),
+    /** clients, projects or payments. */
+    kind: text("kind").notNull(),
+    fileName: text("file_name").notNull(),
+    imported: integer("imported").notNull(),
+    skipped: integer("skipped").notNull(),
+    undoneAt: timestamp("undone_at", { withTimezone: true }),
+  },
+  (t) => [
+    index("import_batches_owner_idx").on(t.ownerId, t.createdAt),
+    ownerPolicy("import_batches"),
   ],
 ).enableRLS();

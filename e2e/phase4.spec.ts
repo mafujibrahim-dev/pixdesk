@@ -204,7 +204,99 @@ test.describe("Phase 4 acceptance", () => {
       await cleanUpLead(page, name, linkName);
     }
   });
+
+  test("CSV import → check rows → import → undo", async ({ page }) => {
+    test.setTimeout(300_000);
+    const stamp = Date.now().toString(36);
+    const name = `E2E Import ${stamp}`;
+    const csv = [
+      "Name,Email,Country,Stage,Tags",
+      `${name} A,${stamp}-a@import.example.com,UK,won,e2e`,
+      `${name} B,${stamp}-b@import.example.com,Germany,Proposal sent,e2e; import`,
+      `"${name} C, Ltd",${stamp}-c@import.example.com,bd,,`,
+      `${name} D,not-an-email,US,lead,`,
+      `,${stamp}-e@import.example.com,GB,won,`,
+    ].join("\r\n");
+
+    await signInAsOwner(page);
+    try {
+      await open(page, "/settings/data/import");
+      await page.getByLabel("CSV file").setInputFiles({
+        name: `e2e-${stamp}.csv`,
+        mimeType: "text/csv",
+        buffer: Buffer.from(`\uFEFF${csv}`, "utf8"),
+      });
+      await expect(page.getByLabel("Name *")).toHaveValue("0", SLOW);
+      await page.getByRole("button", { name: "Check rows" }).click();
+      // 3 fine, 1 with the bad email dropped into a note, 1 without a name.
+      await expect(page.getByTestId("import-counts")).toHaveText(
+        "3 ready · 1 with notes · 0 duplicates · 1 with errors",
+        SLOW,
+      );
+      await page.getByRole("button", { name: "Import 4 rows" }).click();
+      await expect(page.getByText("Imported 4 clients")).toBeVisible(SLOW);
+
+      await open(page, "/clients?view=list");
+      await expect(page.getByRole("link", { name: new RegExp(name) })).toHaveCount(4, SLOW);
+
+      // Payments for one of them: fees and the day's rate are worked out; a bad amount is refused.
+      const today = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Dhaka" }).format(new Date());
+      await open(page, "/settings/data/import");
+      await page.getByLabel("What's in the file").selectOption("payments");
+      await page.getByLabel("CSV file").setInputFiles({
+        name: `e2e-pay-${stamp}.csv`,
+        mimeType: "text/csv",
+        buffer: Buffer.from(
+          [
+            "Client,Date,Amount,Currency",
+            `${name} A,${today},$500.00,`,
+            `${name} B,${today},abc,USD`,
+          ].join("\n"),
+        ),
+      });
+      await page.getByRole("button", { name: "Check rows" }).click();
+      await expect(page.getByTestId("import-counts")).toHaveText(
+        "1 ready · 0 with notes · 0 duplicates · 1 with errors",
+        SLOW,
+      );
+      await page.getByRole("button", { name: "Import 1 rows" }).click();
+      await expect(page.getByText("Imported 1 payments")).toBeVisible(SLOW);
+      await open(page, "/settings/data/import");
+      const payImport = page.getByRole("listitem").filter({ hasText: `e2e-pay-${stamp}.csv` });
+      await payImport.getByRole("button", { name: "Undo" }).click();
+      await page.getByRole("alertdialog").getByRole("button", { name: "Undo" }).click();
+      await expect(page.getByText("Undone: 1 rows moved to Trash")).toBeVisible(SLOW);
+
+      // Undo moves exactly those four to Trash.
+      await open(page, "/settings/data/import");
+      const recent = page.getByRole("listitem").filter({ hasText: `e2e-${stamp}.csv` });
+      await recent.getByRole("button", { name: "Undo" }).click();
+      await page.getByRole("alertdialog").getByRole("button", { name: "Undo" }).click();
+      await expect(page.getByText("Undone: 4 rows moved to Trash")).toBeVisible(SLOW);
+      await open(page, "/clients?view=list");
+      await expect(page.getByRole("link", { name: new RegExp(name) })).toHaveCount(0, SLOW);
+    } finally {
+      await purgeFromTrash(page, name);
+    }
+  });
 });
+
+/** Deletes for good every Trash row whose text contains `text` (re-counting after each). */
+async function purgeFromTrash(page: Page, text: string) {
+  await open(page, "/settings/trash");
+  const rows = page.getByRole("listitem").filter({ hasText: text });
+  for (let i = 0; i < 12; i++) {
+    await page.waitForLoadState("networkidle");
+    const before = await rows.count();
+    if (!before) break;
+    await rows.first().getByRole("button", { name: "Delete forever" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Delete forever" }).click();
+    await expect(rows)
+      .toHaveCount(before - 1, { timeout: 15_000 })
+      .catch(() => {});
+  }
+  await expect(rows).toHaveCount(0, SLOW);
+}
 
 async function cleanUpLead(page: Page, name: string, linkName: string) {
   await open(page, "/settings/integrations");

@@ -330,10 +330,17 @@ export async function handleLeadHook(req: Request, token: string): Promise<Respo
   // A filled-in honeypot is a bot: say thanks, keep nothing.
   if (lead.spam || (body.fields as Record<string, unknown>)[HONEYPOT])
     return thanks(body.fields, body.form);
+  const save = () =>
+    withSource(fill(t.source, { name: link.name }), () => receiveLead(link.ownerId, link, lead));
   try {
-    await withSource(fill(t.source, { name: link.name }), () =>
-      receiveLead(link.ownerId, link, lead),
-    );
+    // One retry for a dropped database connection: a lead from your website must not be lost.
+    // A half-saved first try is found by the duplicate check, so the retry adds a note instead.
+    await save().catch(async (err) => {
+      if (err instanceof UserError) throw err;
+      console.warn("[lead inbox] retrying after", (err as Error).message);
+      await new Promise((r) => setTimeout(r, 500));
+      return save();
+    });
   } catch (err) {
     if (err instanceof UserError)
       return Response.json({ error: err.message }, { status: 422, headers: CORS });

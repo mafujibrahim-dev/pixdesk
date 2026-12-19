@@ -1,6 +1,7 @@
 "use client";
 
-import { DatabaseBackup, Download, FileJson, FileSpreadsheet } from "lucide-react";
+import { DatabaseBackup, Download, FileJson, FileSpreadsheet, Upload } from "lucide-react";
+import Link from "next/link";
 import { useTransition } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -50,6 +51,18 @@ export function DataSettings({
               </Button>
             </div>
           ))}
+        </div>
+      </section>
+
+      <section className="space-y-3">
+        <h2 className="font-semibold">{messages.importer.title}</h2>
+        <div className="bg-card flex flex-wrap items-center gap-3 rounded-xl border p-4">
+          <p className="text-muted-foreground mr-auto max-w-xl text-sm">{messages.importer.body}</p>
+          <Button asChild variant="outline" size="sm">
+            <Link href="/settings/data/import">
+              <Upload /> {messages.importer.open}
+            </Link>
+          </Button>
         </div>
       </section>
 

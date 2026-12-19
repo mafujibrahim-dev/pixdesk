@@ -16,6 +16,8 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   // The PDF renderer runs as plain Node code, not bundled.
   serverExternalPackages: ["@react-pdf/renderer"],
+  // CSV import sends up to 5,000 mapped rows to a Server Action (default limit: 1 MB).
+  experimental: { serverActions: { bodySizeLimit: "5mb" } },
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
   },

@@ -199,7 +199,7 @@ export async function paymentFormOptions(ownerId: string): Promise<PaymentFormOp
 }
 
 /** Checks that the client, project, invoice and fee profiles belong to the owner and fit together. */
-async function checkRefs(tx: Tx, ownerId: string, v: z.output<typeof paymentInput>) {
+export async function checkRefs(tx: Tx, ownerId: string, v: z.output<typeof paymentInput>) {
   const [client] = await tx
     .select({ name: s.clients.name })
     .from(s.clients)
@@ -243,9 +243,17 @@ async function checkRefs(tx: Tx, ownerId: string, v: z.output<typeof paymentInpu
   return client.name;
 }
 
-export async function savePayment(ownerId: string, v: z.output<typeof paymentInput>) {
+/**
+ * The row a payment form input becomes: the day's rates (fetched once, then cached) unless typed,
+ * fees, net and the converted totals. Shared with CSV import.
+ */
+export async function paymentValues(
+  ownerId: string,
+  v: z.output<typeof paymentInput>,
+  reporting?: Currency,
+) {
   const currency = v.currency;
-  const reporting = await reportingCurrency(ownerId);
+  reporting ??= await reportingCurrency(ownerId);
 
   // A typed rate wins; otherwise the day's rate (fetched once, then cached).
   const bdtRate = v.rateToBdt
@@ -293,6 +301,11 @@ export async function savePayment(ownerId: string, v: z.output<typeof paymentInp
     method: v.method || null,
     note: v.note || null,
   };
+  return { values, gross, currency, totals };
+}
+
+export async function savePayment(ownerId: string, v: z.output<typeof paymentInput>) {
+  const { values, gross, currency, totals } = await paymentValues(ownerId, v);
 
   return db.transaction(async (tx) => {
     const clientName = await checkRefs(tx, ownerId, v);

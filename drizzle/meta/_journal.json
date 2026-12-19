@@ -64,6 +64,20 @@
       "when": 1797693470595,
       "tag": "0008_phase4_telegram",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797694593846,
+      "tag": "0009_phase4_import",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797695103656,
+      "tag": "0010_phase4_event_claims",
+      "breakpoints": true
     }
   ]
 }

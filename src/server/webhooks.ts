@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, desc, eq, gte, inArray, isNull, lt, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
 import { publicEnv } from "@/lib/env";
 import { fill, messages } from "@/lib/i18n";
 import { decrypt, encrypt } from "@/lib/vault-crypto";
@@ -351,32 +351,49 @@ async function snapshot(ownerId: string, entityType: string, entityId: string, p
   }
 }
 
-/** Freezes new events and queues one delivery per endpoint that wants them. */
+/**
+ * Freezes new events and queues one delivery per endpoint that wants them. Events are claimed for
+ * five minutes in a short transaction, so no lock is held while their objects are read; if this
+ * process dies part-way, the claim runs out and another run finishes them (deliveries are unique
+ * per endpoint and event, so nothing is queued twice).
+ */
 async function fanOut() {
-  return db.transaction(async (tx) => {
-    const events = await tx
+  const events = await db.transaction(async (tx) => {
+    const picked = await tx
       .select()
       .from(ev)
-      .where(isNull(ev.fannedOutAt))
+      .where(
+        and(isNull(ev.fannedOutAt), or(isNull(ev.claimedUntil), lt(ev.claimedUntil, sql`now()`))),
+      )
       .orderBy(asc(ev.createdAt))
       .limit(50)
       .for("update", { skipLocked: true });
-    if (!events.length) return 0;
-    const owners = [...new Set(events.map((x) => x.ownerId))];
-    const endpoints = await tx
-      .select({ id: e.id, ownerId: e.ownerId, events: e.events })
-      .from(e)
-      // Paused endpoints still queue: their events go out when they're resumed.
-      .where(and(inArray(e.ownerId, owners), isNull(e.deletedAt)));
-    for (const x of events) {
-      const targets = endpoints.filter((p) => p.ownerId === x.ownerId && p.events.includes(x.type));
-      const snap = targets.length
-        ? await snapshot(x.ownerId, x.entityType, x.entityId, x.previous)
-        : { data: null, previous: x.previous };
+    if (picked.length) {
       await tx
         .update(ev)
-        .set({ fannedOutAt: sql`now()`, data: snap.data, previous: snap.previous })
-        .where(eq(ev.id, x.id));
+        .set({ claimedUntil: sql`now() + interval '5 minutes'` })
+        .where(
+          inArray(
+            ev.id,
+            picked.map((x) => x.id),
+          ),
+        );
+    }
+    return picked;
+  });
+  if (!events.length) return 0;
+  const owners = [...new Set(events.map((x) => x.ownerId))];
+  const endpoints = await db
+    .select({ id: e.id, ownerId: e.ownerId, events: e.events })
+    .from(e)
+    // Paused endpoints still queue: their events go out when they're resumed.
+    .where(and(inArray(e.ownerId, owners), isNull(e.deletedAt)));
+  for (const x of events) {
+    const targets = endpoints.filter((p) => p.ownerId === x.ownerId && p.events.includes(x.type));
+    const snap = targets.length
+      ? await snapshot(x.ownerId, x.entityType, x.entityId, x.previous)
+      : { data: null, previous: x.previous };
+    await db.transaction(async (tx) => {
       if (targets.length) {
         await tx
           .insert(d)
@@ -390,9 +407,13 @@ async function fanOut() {
           )
           .onConflictDoNothing();
       }
-    }
-    return events.length;
-  });
+      await tx
+        .update(ev)
+        .set({ fannedOutAt: sql`now()`, data: snap.data, previous: snap.previous })
+        .where(eq(ev.id, x.id));
+    });
+  }
+  return events.length;
 }
 
 /** Sends deliveries that are due, each claimed first so two dispatchers never send one twice. */

@@ -176,15 +176,9 @@ async function statusName(ownerId: string, id: string | null) {
   return row.name;
 }
 
-export async function saveProject(ownerId: string, v: z.output<typeof projectInput>) {
-  const [client] = await db
-    .select({ id: s.clients.id })
-    .from(s.clients)
-    .where(and(live(s.clients, ownerId), eq(s.clients.id, v.clientId)));
-  if (!client) throw new UserError(messages.trash.notFound);
-  const statusLabel = await statusName(ownerId, v.statusId || null);
-
-  const values = {
+/** The row a project form input becomes (shared with CSV import). */
+export function projectValues(v: z.output<typeof projectInput>) {
+  return {
     clientId: v.clientId,
     title: v.title,
     serviceType: v.serviceType || null,
@@ -201,6 +195,16 @@ export async function saveProject(ownerId: string, v: z.output<typeof projectInp
     description: v.description || null,
     sourcePlatform: v.sourcePlatform || null,
   };
+}
+
+export async function saveProject(ownerId: string, v: z.output<typeof projectInput>) {
+  const [client] = await db
+    .select({ id: s.clients.id })
+    .from(s.clients)
+    .where(and(live(s.clients, ownerId), eq(s.clients.id, v.clientId)));
+  if (!client) throw new UserError(messages.trash.notFound);
+  const statusLabel = await statusName(ownerId, v.statusId || null);
+  const values = projectValues(v);
 
   return db.transaction(async (tx) => {
     if (!v.id) {

@@ -36,6 +36,7 @@ export const BACKUP_TABLES = [
   "api_keys",
   "webhook_endpoints",
   "inbound_links",
+  "import_batches",
 ] as const;
 export type BackupTable = (typeof BACKUP_TABLES)[number];
 /** Not in backups: the backup list itself, the webhook outbox and Telegram send records (short-lived). */
