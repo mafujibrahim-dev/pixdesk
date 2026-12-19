@@ -42,6 +42,8 @@ export async function listClientsApi(ctx: ApiContext) {
   if (stage && !(STAGES as readonly string[]).includes(stage))
     throw new ApiError(422, "invalid", "Unknown stage", { stage: `One of: ${STAGES.join(", ")}` });
   const q = ctx.query.get("q")?.trim().toLowerCase();
+  // Phone matching only for queries that look like a phone number (6+ digits).
+  const digits = q?.replace(/\D/g, "") ?? "";
   const tag = ctx.query.get("tag")?.trim().toLowerCase();
   const rows = (await listClients(ctx.ownerId))
     .filter((c) => !stage || c.stage === stage)
@@ -50,7 +52,7 @@ export async function listClientsApi(ctx: ApiContext) {
       (c) =>
         !q ||
         [c.name, c.company, c.email].some((x) => x?.toLowerCase().includes(q)) ||
-        Boolean(c.phone?.replace(/\D/g, "").includes(q.replace(/\D/g, "") || "\u0000")),
+        (digits.length >= 6 && Boolean(c.phone?.replace(/\D/g, "").includes(digits))),
     )
     .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
   return listPage(ctx, rows, clientOut);

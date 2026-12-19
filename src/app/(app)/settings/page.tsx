@@ -2,6 +2,7 @@ import {
   Building2,
   DatabaseBackup,
   KeyRound,
+  Inbox,
   Webhook,
   LayoutTemplate,
   Percent,
@@ -36,6 +37,12 @@ const SECTIONS: { href: string; icon: LucideIcon; title: string; body: string }[
     icon: KeyRound,
     title: messages.api.title,
     body: messages.api.settingsBody,
+  },
+  {
+    href: "/settings/integrations",
+    icon: Inbox,
+    title: messages.inbox.title,
+    body: messages.inbox.settingsBody,
   },
   {
     href: "/settings/webhooks",

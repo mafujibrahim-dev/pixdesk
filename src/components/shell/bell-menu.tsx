@@ -6,7 +6,9 @@ import {
   CalendarClock,
   CheckCheck,
   Flag,
+  MessageSquare,
   Timer,
+  UserPlus,
   UserRound,
   Webhook,
 } from "lucide-react";
@@ -107,7 +109,11 @@ export function BellMenu({ items, unread }: { items: NotificationItem[]; unread:
                         ? Timer
                         : n.type === "webhook_paused"
                           ? Webhook
-                          : CalendarClock;
+                          : n.type === "new_lead"
+                            ? UserPlus
+                            : n.type === "lead_enquiry"
+                              ? MessageSquare
+                              : CalendarClock;
               return (
                 <DropdownMenuItem
                   key={n.id}

@@ -146,7 +146,90 @@ test.describe("Phase 4 acceptance", () => {
       await cleanUp(page, name, keyName, hookName);
     }
   });
+
+  test("lead inbox link → new lead with a note → revoke", async ({ page, request }) => {
+    test.setTimeout(300_000);
+    const stamp = Date.now().toString(36);
+    const name = `E2E Lead ${stamp}`;
+    const linkName = `E2E form ${stamp}`;
+
+    await signInAsOwner(page);
+    try {
+      await open(page, "/settings/integrations");
+      await page.getByRole("button", { name: "New lead link" }).first().click();
+      const dialog = page.getByRole("dialog");
+      await dialog.getByLabel("Name").fill(linkName);
+      await dialog.getByLabel("Lead source for new clients").selectOption({ label: "Website" });
+      await dialog.getByRole("button", { name: "Create link" }).click();
+      const shown = page.getByTestId("inbound-link");
+      await expect(shown).toHaveText(/\/api\/hooks\/lead\/pdl_/, SLOW);
+      const url = new URL((await shown.textContent())!);
+      await page.getByRole("button", { name: "I've copied it" }).click();
+
+      // A website form post (the same fields as the snippet), then the same person again.
+      const form = await request.post(url.pathname, {
+        form: {
+          name,
+          email: `${stamp}@lead.example.com`,
+          message: "Need server-side GTM",
+          _hp: "",
+        },
+      });
+      expect(form.status()).toBe(200);
+      const again = await request.post(url.pathname, {
+        data: { name, email: `${stamp}@lead.example.com`, message: "Any update?" },
+      });
+      expect(again.status()).toBe(200);
+      expect((await request.post(url.pathname, { data: { name: "No contact" } })).status()).toBe(
+        422,
+      );
+
+      // One client, New lead from Website, with both messages as notes.
+      await open(page, "/clients?view=list");
+      await expect(page.getByRole("link", { name: new RegExp(name) })).toHaveCount(1, SLOW);
+      await page.getByRole("link", { name: new RegExp(name) }).click();
+      await expect(page.getByRole("heading", { name })).toBeVisible(SLOW);
+      await page.getByRole("tab", { name: /Notes/ }).click();
+      await expect(page.getByText("Need server-side GTM")).toBeVisible(SLOW);
+      await expect(page.getByText("Any update?")).toBeVisible(SLOW);
+
+      // Revoked: the link stops working.
+      await open(page, "/settings/integrations");
+      const row = page.getByRole("listitem").filter({ hasText: linkName });
+      await row.getByRole("button", { name: "Revoke" }).click();
+      await page.getByRole("alertdialog").getByRole("button", { name: "Revoke" }).click();
+      await expect(row).toHaveCount(0, SLOW);
+      expect((await request.post(url.pathname, { data: { email: "x@y.com" } })).status()).toBe(404);
+    } finally {
+      await cleanUpLead(page, name, linkName);
+    }
+  });
 });
+
+async function cleanUpLead(page: Page, name: string, linkName: string) {
+  await open(page, "/settings/integrations");
+  const link = page.getByRole("listitem").filter({ hasText: linkName });
+  if (await appears(link)) {
+    await link.getByRole("button", { name: "Revoke" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Revoke" }).click();
+  }
+  await open(page, "/clients?view=list");
+  const client = page.getByRole("link", { name: new RegExp(name) });
+  if (await appears(client)) {
+    await client.first().click();
+    await page.waitForLoadState("networkidle");
+    await page.getByRole("button", { name: "Delete", exact: true }).first().click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Delete" }).click();
+    await expect(page).toHaveURL(/\/clients$/, SLOW);
+  }
+  await open(page, "/settings/trash");
+  const row = page.getByRole("listitem").filter({ hasText: name });
+  if (await appears(row)) {
+    await row.first().getByRole("button", { name: "Delete forever" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Delete forever" }).click();
+    await expect(row).toHaveCount(0, SLOW);
+  }
+}
 
 /** Goes to a page and waits until it is interactive (a click before hydration does nothing). */
 async function open(page: Page, url: string) {

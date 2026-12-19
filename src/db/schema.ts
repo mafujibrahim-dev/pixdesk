@@ -878,3 +878,32 @@ export const webhookDeliveries = pgTable(
     ownerPolicy("webhook_deliveries"),
   ],
 ).enableRLS();
+
+/**
+ * Secret links that need no sign-in: a lead inbox (website form, Calendly, n8n post new leads
+ * to it) or the calendar feed. Only a hash of the token is stored; the link is shown once.
+ */
+export const inboundLinks = pgTable(
+  "inbound_links",
+  {
+    ...baseColumns(),
+    /** "lead" or "calendar". */
+    purpose: text("purpose").notNull(),
+    name: text("name").notNull(),
+    /** First characters of the token, to tell links apart. Not secret. */
+    prefix: text("prefix").notNull(),
+    /** Hex SHA-256 of the token. */
+    tokenHash: text("token_hash").notNull(),
+    /** Lead links: the lead source new clients get (unless the post names one). */
+    leadSourceId: uuid("lead_source_id").references(() => leadSources.id, {
+      onDelete: "set null",
+    }),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("inbound_links_token_idx").on(t.tokenHash),
+    index("inbound_links_owner_idx").on(t.ownerId, t.purpose),
+    check("inbound_links_purpose", sql`${t.purpose} in ('lead', 'calendar')`),
+    ownerPolicy("inbound_links"),
+  ],
+).enableRLS();

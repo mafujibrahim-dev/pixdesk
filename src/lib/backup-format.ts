@@ -35,6 +35,7 @@ export const BACKUP_TABLES = [
   "notifications",
   "api_keys",
   "webhook_endpoints",
+  "inbound_links",
 ] as const;
 export type BackupTable = (typeof BACKUP_TABLES)[number];
 /** Not in backups: the backup list itself, and the webhook outbox (sent or expiring within 30 days). */
