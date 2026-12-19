@@ -57,6 +57,13 @@
       "when": 1797692109014,
       "tag": "0007_phase4_inbox",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797693470595,
+      "tag": "0008_phase4_telegram",
+      "breakpoints": true
     }
   ]
 }

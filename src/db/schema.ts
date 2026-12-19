@@ -135,6 +135,29 @@ export const settings = pgTable(
     templatesSeeded: boolean("templates_seeded").notNull().default(false),
     /** Phase 4: when the background scheduler last ran (Settings shows it). */
     tickedAt: timestamp("ticked_at", { withTimezone: true }),
+    /** Phase 4: the one Telegram chat the bot answers (set by /start <code>). */
+    telegramChatId: text("telegram_chat_id"),
+    /** Hash of the one-time /start code, and when it stops working. */
+    telegramLinkHash: text("telegram_link_hash"),
+    telegramLinkExpires: timestamp("telegram_link_expires", { withTimezone: true }),
+    /** Last Telegram update handled (so a retry or restart never runs a command twice). */
+    telegramUpdateId: bigint("telegram_update_id", { mode: "number" }),
+    /** Daily digest: "HH:mm" Dhaka, on these weekdays (0 = Sunday), plus days off when overdue. */
+    digestTime: text("digest_time").notNull().default("09:00"),
+    digestDays: smallint("digest_days")
+      .array()
+      .notNull()
+      .default(sql`'{0,1,2,3,4}'::smallint[]`),
+    digestWhenOverdue: boolean("digest_when_overdue").notNull().default(true),
+    /** The Dhaka day the digest last went out (claimed by compare-and-set). */
+    digestSentOn: date("digest_sent_on"),
+    /** Alert kinds sent to Telegram (src/lib/telegram.ts ALERT_KINDS). */
+    telegramAlerts: text("telegram_alerts")
+      .array()
+      .notNull()
+      .default(sql`'{urgent_tasks,deadlines,invoices,leads,timers,webhooks}'::text[]`),
+    /** Hold alerts 22:00–08:00 for the morning digest. */
+    telegramQuiet: boolean("telegram_quiet").notNull().default(true),
   },
   (t) => [uniqueIndex("settings_owner_unique").on(t.ownerId), ownerPolicy("settings")],
 ).enableRLS();
@@ -905,5 +928,39 @@ export const inboundLinks = pgTable(
     index("inbound_links_owner_idx").on(t.ownerId, t.purpose),
     check("inbound_links_purpose", sql`${t.purpose} in ('lead', 'calendar')`),
     ownerPolicy("inbound_links"),
+  ],
+).enableRLS();
+
+/** Bell reminders already sent to Telegram (or held for quiet hours): each is sent once. */
+export const telegramAlerts = pgTable(
+  "telegram_alerts",
+  {
+    ...baseColumns(),
+    notificationId: uuid("notification_id")
+      .notNull()
+      .references(() => notifications.id, { onDelete: "cascade" }),
+    messageId: bigint("message_id", { mode: "number" }),
+    /** Quiet hours: not sent, left for the digest. */
+    held: boolean("held").notNull().default(false),
+  },
+  (t) => [
+    uniqueIndex("telegram_alerts_notification_unique").on(t.notificationId),
+    ownerPolicy("telegram_alerts"),
+  ],
+).enableRLS();
+
+/** A Telegram action waiting for a button tap (e.g. /paid's Confirm). Expires after an hour. */
+export const telegramPending = pgTable(
+  "telegram_pending",
+  {
+    ...baseColumns(),
+    kind: text("kind").notNull(),
+    payload: jsonb("payload").notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    doneAt: timestamp("done_at", { withTimezone: true }),
+  },
+  (t) => [
+    index("telegram_pending_owner_idx").on(t.ownerId, t.createdAt),
+    ownerPolicy("telegram_pending"),
   ],
 ).enableRLS();

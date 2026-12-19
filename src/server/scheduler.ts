@@ -4,12 +4,13 @@ import { eq } from "drizzle-orm";
 import { serverEnv } from "@/lib/server-env";
 import { db, schema as s } from "./core";
 import { syncNotifications } from "./notifications";
+import { maybeSendDigest, pruneTelegram, sendAlerts } from "./telegram";
 import { dispatchWebhooks, pruneWebhooks, queueOverdueTasks } from "./webhooks";
 
 /**
  * Background jobs, once a minute: reminders, retainers, repeating expenses and the daily backup
- * (the same sync a page load runs, with its 5-minute throttle), task.overdue events, and
- * webhook delivery. Every job claims its work in the database first, so two servers (your PC and
+ * (the same sync a page load runs, with its 5-minute throttle), task.overdue events, Telegram
+ * alerts and the daily digest, and webhook delivery. Every job claims its work in the database first, so two servers (your PC and
  * the live one) or a tick plus a page load never do anything twice.
  */
 const TICK_MS = 60_000;
@@ -20,12 +21,15 @@ export async function runTick(now = new Date()) {
   for (const { ownerId } of owners) {
     await syncNotifications(ownerId, now).catch((err) => console.error("[tick] sync", err));
     await queueOverdueTasks(ownerId, now).catch((err) => console.error("[tick] overdue", err));
+    await sendAlerts(ownerId, now).catch((err) => console.error("[tick] telegram alerts", err));
+    await maybeSendDigest(ownerId, now).catch((err) => console.error("[tick] digest", err));
     await db.update(s.settings).set({ tickedAt: now }).where(eq(s.settings.ownerId, ownerId));
   }
   await dispatchWebhooks();
   if (now.getTime() - lastPrune > 3_600_000) {
     lastPrune = now.getTime();
     await pruneWebhooks();
+    await pruneTelegram().catch((err) => console.error("[tick] prune telegram", err));
   }
 }
 

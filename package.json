@@ -33,7 +33,8 @@
     "db:restore": "tsx scripts/db-restore.ts restore",
     "vault:init": "tsx scripts/vault-key.ts init",
     "vault:rotate": "tsx scripts/vault-key.ts rotate",
-    "cron:init": "tsx scripts/cron-secret.ts"
+    "cron:init": "tsx scripts/cron-secret.ts",
+    "telegram:init": "tsx scripts/telegram-init.ts"
   },
   "dependencies": {
     "@date-fns/tz": "^1.4.1",

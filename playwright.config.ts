@@ -29,6 +29,7 @@ export default defineConfig({
     url: `http://localhost:${PORT}/login`,
     reuseExistingServer: !process.env.CI,
     timeout: 120_000,
-    env: { NEXT_DIST_DIR: ".next-e2e" },
+    // The test server must not poll Telegram alongside your dev server (Telegram allows one).
+    env: { NEXT_DIST_DIR: ".next-e2e", TELEGRAM_MODE: "off" },
   },
 });

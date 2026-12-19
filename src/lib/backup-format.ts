@@ -38,8 +38,14 @@ export const BACKUP_TABLES = [
   "inbound_links",
 ] as const;
 export type BackupTable = (typeof BACKUP_TABLES)[number];
-/** Not in backups: the backup list itself, and the webhook outbox (sent or expiring within 30 days). */
-export const NOT_BACKED_UP = ["backups", "webhook_events", "webhook_deliveries"] as const;
+/** Not in backups: the backup list itself, the webhook outbox and Telegram send records (short-lived). */
+export const NOT_BACKED_UP = [
+  "backups",
+  "webhook_events",
+  "webhook_deliveries",
+  "telegram_alerts",
+  "telegram_pending",
+] as const;
 
 export const BACKUP_FORMAT = "pixdesk-backup";
 export const BACKUP_VERSION = 1;

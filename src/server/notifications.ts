@@ -175,7 +175,7 @@ export async function syncNotifications(ownerId: string, now = new Date(), force
 }
 
 /** Open projects with a deadline up to the next 7 days (overdue ones included). */
-async function upcomingDeadlines(ownerId: string, today: string) {
+export async function upcomingDeadlines(ownerId: string, today: string) {
   const p = s.projects;
   const rows = await db
     .select({ id: p.id, title: p.title, deadline: p.deadline, client: s.clients.name })

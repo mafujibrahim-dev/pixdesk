@@ -2,6 +2,7 @@ import {
   Building2,
   DatabaseBackup,
   KeyRound,
+  Send,
   Inbox,
   Webhook,
   LayoutTemplate,
@@ -43,6 +44,12 @@ const SECTIONS: { href: string; icon: LucideIcon; title: string; body: string }[
     icon: Inbox,
     title: messages.inbox.title,
     body: messages.inbox.settingsBody,
+  },
+  {
+    href: "/settings/telegram",
+    icon: Send,
+    title: messages.telegram.title,
+    body: messages.telegram.settingsBody,
   },
   {
     href: "/settings/webhooks",

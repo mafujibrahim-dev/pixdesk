@@ -130,12 +130,18 @@ let eventsWaiting = false;
 
 /**
  * After a request that wrote webhook events: send them once the response is out (the scheduler
- * would also pick them up within a minute). Call inside a request (Server Action, route handler).
+ * would also pick them up within a minute). Outside a request it sends straight away.
  */
 export function kickWebhooks() {
   if (!eventsWaiting) return;
   eventsWaiting = false;
-  after(() => import("./webhooks").then((m) => m.dispatchWebhooks()));
+  const send = () => import("./webhooks").then((m) => m.dispatchWebhooks());
+  try {
+    after(send);
+  } catch {
+    // Not in a request (the Telegram poller, the scheduler): send now, in the background.
+    void send();
+  }
 }
 
 /** Makes the next page load re-check reminders (after a task or follow-up changes). */

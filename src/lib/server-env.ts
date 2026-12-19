@@ -13,6 +13,13 @@ const serverSchema = z.object({
   VAULT_KEY_OLD_VERSION: z.coerce.number().int().min(1).optional(),
   /** Phase 4: lets /api/cron run the background jobs (for hosts that sleep). */
   CRON_SECRET: z.string().min(24).optional(),
+  /** Telegram bot (pnpm telegram:init). polling: the server asks Telegram (development);
+   *  webhook: Telegram calls /api/telegram (production); off: no bot. */
+  TELEGRAM_BOT_TOKEN: z.string().min(20).optional(),
+  TELEGRAM_WEBHOOK_SECRET: z.string().min(16).optional(),
+  TELEGRAM_MODE: z.enum(["polling", "webhook", "off"]).optional(),
+  /** Tests only: a stand-in for https://api.telegram.org. */
+  TELEGRAM_API_URL: z.url().optional(),
 });
 
 export const serverEnv = serverSchema.parse({
@@ -24,4 +31,8 @@ export const serverEnv = serverSchema.parse({
   VAULT_KEY_OLD: process.env.VAULT_KEY_OLD || undefined,
   VAULT_KEY_OLD_VERSION: process.env.VAULT_KEY_OLD_VERSION || undefined,
   CRON_SECRET: process.env.CRON_SECRET || undefined,
+  TELEGRAM_BOT_TOKEN: process.env.TELEGRAM_BOT_TOKEN || undefined,
+  TELEGRAM_WEBHOOK_SECRET: process.env.TELEGRAM_WEBHOOK_SECRET || undefined,
+  TELEGRAM_MODE: process.env.TELEGRAM_MODE || undefined,
+  TELEGRAM_API_URL: process.env.TELEGRAM_API_URL || undefined,
 });
