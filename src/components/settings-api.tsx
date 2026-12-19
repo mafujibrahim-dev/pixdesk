@@ -1,5 +1,6 @@
 "use client";
 
+import { Ago } from "@/components/ago";
 import { Check, Copy, KeyRound, Plus } from "lucide-react";
 import { useState, useTransition } from "react";
 import { toast } from "sonner";
@@ -17,7 +18,7 @@ import { Input } from "@/components/ui/input";
 import { Badge, Field, Select } from "@/components/ui/misc";
 import { API_RESOURCES, type ApiResource } from "@/lib/api-scopes";
 import { API_ROUTES } from "@/lib/api-routes";
-import { formatDate, relative } from "@/lib/format";
+import { formatDate } from "@/lib/format";
 import { fill, messages } from "@/lib/i18n";
 import {
   createApiKeyAction,
@@ -77,8 +78,7 @@ export function ApiSettings({ keys, baseUrl }: { keys: ApiKeyItem[]; baseUrl: st
                   {k.expiresAt
                     ? ` · ${fill(t.expiresOn, { date: formatDate(k.expiresAt) })}`
                     : ""}{" "}
-                  ·{" "}
-                  {k.lastUsedAt ? fill(t.lastUsed, { when: relative(k.lastUsedAt) }) : t.neverUsed}
+                  · {k.lastUsedAt ? <Ago date={k.lastUsedAt} template={t.lastUsed} /> : t.neverUsed}
                 </span>
                 <span className="flex basis-full flex-wrap gap-1">
                   {k.scopes.map((s) => (

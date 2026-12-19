@@ -1,5 +1,6 @@
 "use client";
 
+import { Ago } from "@/components/ago";
 import { Check, Copy, Plus, Send, Webhook } from "lucide-react";
 import { useState, useTransition } from "react";
 import { toast } from "sonner";
@@ -15,7 +16,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Badge, Field } from "@/components/ui/misc";
-import { formatDateTime, relative } from "@/lib/format";
+import { formatDateTime } from "@/lib/format";
 import { fill, messages } from "@/lib/i18n";
 import { N8N_VERIFY_SNIPPET } from "@/lib/webhook-snippet";
 import { WEBHOOK_EVENTS, type WebhookEvent } from "@/lib/webhook-events";
@@ -112,7 +113,7 @@ export function WebhookSettings({
                   {x.active ? (
                     x.failingSince ? (
                       <Badge tone="red">
-                        {fill(t.failing, { when: relative(x.failingSince) })}
+                        <Ago date={x.failingSince} template={t.failing} />
                       </Badge>
                     ) : (
                       <Badge tone="green">{t.active}</Badge>
@@ -202,7 +203,7 @@ export function WebhookSettings({
         <h2 className="font-semibold">{t.schedulerTitle}</h2>
         <p className="text-muted-foreground text-sm">
           {t.schedulerBody}{" "}
-          {tickedAt ? fill(t.schedulerRan, { when: relative(tickedAt) }) : t.schedulerNever}
+          {tickedAt ? <Ago date={tickedAt} template={t.schedulerRan} /> : t.schedulerNever}
         </p>
         <p className="text-muted-foreground text-sm">
           {cronUrl ? fill(t.cronOn, { url: cronUrl }) : t.cronOff}
@@ -249,9 +250,12 @@ function Deliveries({
                 {d.lastStatus ? `HTTP ${d.lastStatus}` : (d.lastError ?? "")}
                 {" · "}
                 {fill(t.attempts, { n: d.attempts })}
-                {d.status === "pending"
-                  ? ` · ${fill(t.nextTry, { when: relative(d.nextAttemptAt) })}`
-                  : ""}
+                {d.status === "pending" ? (
+                  <>
+                    {" · "}
+                    <Ago date={d.nextAttemptAt} template={t.nextTry} />
+                  </>
+                ) : null}
               </span>
               {d.canResend && d.status !== "pending" ? (
                 <Button

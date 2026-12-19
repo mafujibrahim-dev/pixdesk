@@ -1,5 +1,6 @@
 "use client";
 
+import { Ago } from "@/components/ago";
 import { CalendarDays, Check, Copy, Inbox, Plus } from "lucide-react";
 import { useState, useTransition } from "react";
 import { toast } from "sonner";
@@ -15,7 +16,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Field, Select } from "@/components/ui/misc";
-import { formatDate, relative } from "@/lib/format";
+import { formatDate } from "@/lib/format";
 import { fill, messages } from "@/lib/i18n";
 import { createInboundLinkAction, revokeInboundLinkAction } from "@/server/actions/inbox";
 import type { InboundLinkItem } from "@/server/inbox";
@@ -81,7 +82,7 @@ export function IntegrationSettings({
                 ) : null}
                 <span className="text-muted-foreground basis-full text-xs sm:basis-auto">
                   {fill(t.createdOn, { date: formatDate(x.createdAt) })} ·{" "}
-                  {x.lastUsedAt ? fill(t.lastUsed, { when: relative(x.lastUsedAt) }) : t.neverUsed}
+                  {x.lastUsedAt ? <Ago date={x.lastUsedAt} template={t.lastUsed} /> : t.neverUsed}
                 </span>
                 <Button
                   size="sm"

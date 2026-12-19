@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
+import { InstallApp } from "@/components/pwa";
 import { messages } from "@/lib/i18n";
 
 const t = messages.settingsPage;
@@ -79,6 +80,7 @@ export default function SettingsPage() {
           </Link>
         ))}
       </div>
+      <InstallApp />
     </div>
   );
 }

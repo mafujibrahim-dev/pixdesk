@@ -1254,6 +1254,18 @@ export const en = {
       },
     },
   },
+  pwa: {
+    title: "Install the app",
+    body: "Put PixDesk on your home screen or desktop. It opens in its own window and stores nothing offline.",
+    install: "Install PixDesk",
+    installed: "PixDesk is installed on this device.",
+    ios: "On iPhone: open PixDesk in Safari, tap Share, then Add to Home Screen.",
+    notOffered:
+      "Open PixDesk in Chrome or Edge on your phone or computer (the live site, over https) and the Install button appears here. On iPhone: Safari → Share → Add to Home Screen.",
+    shortcutMyDay: "My Day",
+    shortcutClient: "New client",
+    shortcutPayment: "Log payment",
+  },
   hourly: {
     rate: "Effective rate",
     perHour: "{amount}/h",
