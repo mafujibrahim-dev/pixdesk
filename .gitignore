@@ -36,3 +36,6 @@ blob-report/
 /Toggl_*.csv
 /toggl_*.zip
 /*.pdf
+
+# Live-server variables made by pnpm deploy:env (secrets: delete after pasting into Railway)
+/railway.env

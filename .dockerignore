@@ -13,3 +13,4 @@ backups
 /Toggl_*.csv
 /toggl_*.zip
 /*.pdf
+railway.env

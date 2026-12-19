@@ -34,7 +34,8 @@
     "vault:init": "tsx scripts/vault-key.ts init",
     "vault:rotate": "tsx scripts/vault-key.ts rotate",
     "cron:init": "tsx scripts/cron-secret.ts",
-    "telegram:init": "tsx scripts/telegram-init.ts"
+    "telegram:init": "tsx scripts/telegram-init.ts",
+    "deploy:env": "tsx scripts/railway-env.ts"
   },
   "dependencies": {
     "@date-fns/tz": "^1.4.1",
