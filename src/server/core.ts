@@ -1,11 +1,13 @@
 import "server-only";
-import { and, eq, isNull, type SQL } from "drizzle-orm";
+import { and, eq, isNull, sql, type SQL } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
 import { revalidatePath } from "next/cache";
+import { after } from "next/server";
 import type { z } from "zod";
 import { db, schema } from "@/db";
 import { requireOwner } from "@/lib/auth/session";
 import { messages } from "@/lib/i18n";
+import { eventForActivity } from "@/lib/webhook-events";
 import { currentSource } from "./context";
 
 export { db, schema };
@@ -46,7 +48,11 @@ export type EntityType =
 /** Activity rows can also be about things that never go to Trash (keys, webhooks, imports). */
 export type ActivityEntity = EntityType | "api_key" | "webhook" | "inbound_link" | "import";
 
-/** Writes one activity-log row. `summary` follows "Entity: Before → After". */
+/**
+ * Writes one activity-log row. `summary` follows "Entity: Before → After". Changes that are
+ * webhook events (client.created, payment.received…) also get an outbox row in the same
+ * transaction, so an event exists exactly when its change was committed.
+ */
 export async function logActivity(
   tx: DbOrTx,
   ownerId: string,
@@ -71,6 +77,19 @@ export async function logActivity(
     summary: entry.summary,
     source: currentSource(),
   });
+  const event = eventForActivity(entry);
+  if (event) {
+    eventsWaiting = true;
+    await tx.insert(schema.webhookEvents).values({
+      ownerId,
+      type: event.type,
+      entityType: entry.entityType,
+      entityId: entry.entityId,
+      previous: event.previous,
+      // now() is the same for every row in a transaction; this keeps events in order.
+      createdAt: sql`clock_timestamp()`,
+    });
+  }
 }
 
 /**
@@ -97,6 +116,7 @@ export async function action<S extends z.ZodType, T>(
   try {
     const out = await fn(parsed.data, owner.id);
     if (opts.revalidate !== false) revalidatePath("/", "layout");
+    kickWebhooks();
     if (out && typeof out === "object" && "ok" in out) return out as ActionResult<T>;
     return { ok: true, data: out as T };
   } catch (err) {
@@ -104,6 +124,18 @@ export async function action<S extends z.ZodType, T>(
     console.error("[action]", err);
     return { ok: false, error: messages.errors.generic };
   }
+}
+
+let eventsWaiting = false;
+
+/**
+ * After a request that wrote webhook events: send them once the response is out (the scheduler
+ * would also pick them up within a minute). Call inside a request (Server Action, route handler).
+ */
+export function kickWebhooks() {
+  if (!eventsWaiting) return;
+  eventsWaiting = false;
+  after(() => import("./webhooks").then((m) => m.dispatchWebhooks()));
 }
 
 /** Makes the next page load re-check reminders (after a task or follow-up changes). */

@@ -26,7 +26,7 @@ const COOKIE = "pd_vault";
 const codeLimiter = createRateLimiter({ limit: 5, windowMs: 15 * 60_000 });
 
 /** Current key first, then the previous one during a rotation. */
-function vaultKeys(): VaultKey[] {
+export function vaultKeys(): VaultKey[] {
   if (!serverEnv.VAULT_KEY) throw new UserError(t.noKey);
   const keys = [parseVaultKey(serverEnv.VAULT_KEY, serverEnv.VAULT_KEY_VERSION)];
   if (serverEnv.VAULT_KEY_OLD && serverEnv.VAULT_KEY_OLD_VERSION) {

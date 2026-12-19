@@ -2,6 +2,7 @@ import {
   Building2,
   DatabaseBackup,
   KeyRound,
+  Webhook,
   LayoutTemplate,
   Percent,
   Trash2,
@@ -35,6 +36,12 @@ const SECTIONS: { href: string; icon: LucideIcon; title: string; body: string }[
     icon: KeyRound,
     title: messages.api.title,
     body: messages.api.settingsBody,
+  },
+  {
+    href: "/settings/webhooks",
+    icon: Webhook,
+    title: messages.webhooks.title,
+    body: messages.webhooks.settingsBody,
   },
   { href: "/settings/trash", icon: Trash2, title: messages.trash.title, body: t.trashBody },
 ];

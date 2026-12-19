@@ -11,6 +11,8 @@ const serverSchema = z.object({
   VAULT_KEY_VERSION: z.coerce.number().int().min(1).default(1),
   VAULT_KEY_OLD: z.string().min(1).optional(),
   VAULT_KEY_OLD_VERSION: z.coerce.number().int().min(1).optional(),
+  /** Phase 4: lets /api/cron run the background jobs (for hosts that sleep). */
+  CRON_SECRET: z.string().min(24).optional(),
 });
 
 export const serverEnv = serverSchema.parse({
@@ -21,4 +23,5 @@ export const serverEnv = serverSchema.parse({
   VAULT_KEY_VERSION: process.env.VAULT_KEY_VERSION || undefined,
   VAULT_KEY_OLD: process.env.VAULT_KEY_OLD || undefined,
   VAULT_KEY_OLD_VERSION: process.env.VAULT_KEY_OLD_VERSION || undefined,
+  CRON_SECRET: process.env.CRON_SECRET || undefined,
 });

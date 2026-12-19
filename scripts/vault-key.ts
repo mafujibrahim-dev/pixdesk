@@ -53,6 +53,7 @@ async function rotate() {
 
   const { sql } = connect();
   let count = 0;
+  let webhooks = 0;
   try {
     await sql.begin(async (tx) => {
       const rows = await tx<
@@ -69,6 +70,16 @@ async function rotate() {
           where id = ${r.id}`;
         count += 1;
       }
+      // Webhook signing secrets (Phase 4) are encrypted with the same key.
+      const hooks = await tx<{ id: string; secret_cipher: string }[]>`
+        select id, secret_cipher from webhook_endpoints for update`;
+      for (const h of hooks) {
+        const aad = `${h.id}:webhook_secret`;
+        await tx`update webhook_endpoints
+          set secret_cipher = ${encrypt(decrypt(h.secret_cipher, keys, aad), next, aad)}
+          where id = ${h.id}`;
+        webhooks += 1;
+      }
     });
   } finally {
     await sql.end({ timeout: 5 });
@@ -84,7 +95,7 @@ async function rotate() {
     "utf8",
   );
   console.log(
-    `✓ Re-encrypted ${count} vault entr${count === 1 ? "y" : "ies"} with key version ${next.version}.`,
+    `✓ Re-encrypted ${count} vault entr${count === 1 ? "y" : "ies"} and ${webhooks} webhook secret(s) with key version ${next.version}.`,
   );
   console.log("  .env.local now has the new VAULT_KEY (and the old one as VAULT_KEY_OLD).");
   console.log("  Save the new key in your password manager and update Railway's VAULT_KEY,");

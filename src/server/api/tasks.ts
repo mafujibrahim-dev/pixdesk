@@ -33,7 +33,7 @@ export function taskOut(x: TaskRow) {
   };
 }
 
-async function one(ownerId: string, id: string) {
+export async function findTask(ownerId: string, id: string) {
   return (await listTasks(ownerId, eq(t.id, id)))[0] ?? null;
 }
 
@@ -68,7 +68,7 @@ export async function listTasksApi(ctx: ApiContext) {
 }
 
 export async function getTaskApi(ctx: ApiContext) {
-  const row = await one(ctx.ownerId, uuidParam(ctx, "id"));
+  const row = await findTask(ctx.ownerId, uuidParam(ctx, "id"));
   if (!row) throw notFound();
   return taskOut(row);
 }
@@ -110,7 +110,7 @@ function merge(base: TaskInput, v: ApiTaskPatch): TaskInput {
 async function save(ctx: ApiContext, input: TaskInput) {
   const id = await saveTask(ctx.ownerId, check(taskInput, input));
   await notificationsStale(db, ctx.ownerId);
-  return taskOut((await one(ctx.ownerId, id))!);
+  return taskOut((await findTask(ctx.ownerId, id))!);
 }
 
 export async function createTaskApi(ctx: ApiContext) {
@@ -119,14 +119,14 @@ export async function createTaskApi(ctx: ApiContext) {
 }
 
 export async function updateTaskApi(ctx: ApiContext) {
-  const current = await one(ctx.ownerId, uuidParam(ctx, "id"));
+  const current = await findTask(ctx.ownerId, uuidParam(ctx, "id"));
   if (!current) throw notFound();
   return save(ctx, merge(formOf(current), check(apiTaskPatch, ctx.body)));
 }
 
 export async function deleteTaskApi(ctx: ApiContext) {
   const id = uuidParam(ctx, "id");
-  if (!(await one(ctx.ownerId, id))) throw notFound();
+  if (!(await findTask(ctx.ownerId, id))) throw notFound();
   await softDelete(ctx.ownerId, "task", id);
   await notificationsStale(db, ctx.ownerId);
   return { id, deleted: true, inTrash: true };

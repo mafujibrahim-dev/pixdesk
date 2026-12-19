@@ -7,7 +7,7 @@ import { messages } from "@/lib/i18n";
 import { createRateLimiter } from "@/lib/rate-limit";
 import { authenticateApiKey } from "../api-keys";
 import { withSource } from "../context";
-import { UserError } from "../core";
+import { kickWebhooks, UserError } from "../core";
 import {
   createClientApi,
   deleteClientApi,
@@ -150,7 +150,10 @@ export async function handleApi(req: Request, path: string): Promise<Response> {
     };
     const handler = HANDLERS[routeKey(route)]!;
     const out = await withSource(`API: ${caller.name}`, () => handler(ctx));
-    if (writes) revalidatePath("/", "layout");
+    if (writes) {
+      revalidatePath("/", "layout");
+      kickWebhooks();
+    }
     if (out instanceof Response) return out;
     if (out && typeof out === "object" && "status" in out && "data" in out) {
       const { status, data } = out as { status: number; data: unknown };

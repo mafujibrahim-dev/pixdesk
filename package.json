@@ -32,7 +32,8 @@
     "db:backup": "tsx scripts/db-restore.ts backup",
     "db:restore": "tsx scripts/db-restore.ts restore",
     "vault:init": "tsx scripts/vault-key.ts init",
-    "vault:rotate": "tsx scripts/vault-key.ts rotate"
+    "vault:rotate": "tsx scripts/vault-key.ts rotate",
+    "cron:init": "tsx scripts/cron-secret.ts"
   },
   "dependencies": {
     "@date-fns/tz": "^1.4.1",

@@ -133,6 +133,8 @@ export const settings = pgTable(
     backupTakenOn: date("backup_taken_on"),
     /** The starter project templates were added once (deleting them doesn't bring them back). */
     templatesSeeded: boolean("templates_seeded").notNull().default(false),
+    /** Phase 4: when the background scheduler last ran (Settings shows it). */
+    tickedAt: timestamp("ticked_at", { withTimezone: true }),
   },
   (t) => [uniqueIndex("settings_owner_unique").on(t.ownerId), ownerPolicy("settings")],
 ).enableRLS();
@@ -801,5 +803,78 @@ export const apiKeys = pgTable(
     uniqueIndex("api_keys_hash_idx").on(t.hash),
     index("api_keys_owner_idx").on(t.ownerId, t.createdAt),
     ownerPolicy("api_keys"),
+  ],
+).enableRLS();
+
+/** Where PixDesk sends events. The signing secret is encrypted like vault secrets. */
+export const webhookEndpoints = pgTable(
+  "webhook_endpoints",
+  {
+    ...baseColumns(),
+    name: text("name").notNull(),
+    url: text("url").notNull(),
+    /** Event types, e.g. ["payment.received"]. */
+    events: text("events")
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+    /** "v<version>.<nonce>.<ct>" with AAD "<endpoint id>:webhook_secret". */
+    secretCipher: text("secret_cipher").notNull(),
+    active: boolean("active").notNull().default(true),
+    /** First failure since the last success; cleared on success. */
+    failingSince: timestamp("failing_since", { withTimezone: true }),
+    lastSuccessAt: timestamp("last_success_at", { withTimezone: true }),
+  },
+  (t) => [index("webhook_endpoints_owner_idx").on(t.ownerId), ownerPolicy("webhook_endpoints")],
+).enableRLS();
+
+/**
+ * Outbox: one row per event, written in the same transaction as the change (see logActivity).
+ * The dispatcher freezes the object into `data` and makes one delivery per subscribed endpoint.
+ */
+export const webhookEvents = pgTable(
+  "webhook_events",
+  {
+    ...baseColumns(),
+    type: text("type").notNull(),
+    entityType: text("entity_type").notNull(),
+    entityId: uuid("entity_id").notNull(),
+    previous: jsonb("previous"),
+    data: jsonb("data"),
+    /** For events that must fire once (task.overdue:<task>:<due>). */
+    dedupeKey: text("dedupe_key"),
+    fannedOutAt: timestamp("fanned_out_at", { withTimezone: true }),
+  },
+  (t) => [
+    index("webhook_events_pending_idx").on(t.fannedOutAt, t.createdAt),
+    uniqueIndex("webhook_events_dedupe_unique").on(t.ownerId, t.dedupeKey),
+    ownerPolicy("webhook_events"),
+  ],
+).enableRLS();
+
+export const webhookDeliveries = pgTable(
+  "webhook_deliveries",
+  {
+    ...baseColumns(),
+    endpointId: uuid("endpoint_id")
+      .notNull()
+      .references(() => webhookEndpoints.id, { onDelete: "cascade" }),
+    /** Null for test pings. */
+    eventId: uuid("event_id").references(() => webhookEvents.id, { onDelete: "cascade" }),
+    type: text("type").notNull(),
+    /** pending, delivered or failed. */
+    status: text("status").notNull().default("pending"),
+    attempts: integer("attempts").notNull().default(0),
+    nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }).notNull().defaultNow(),
+    lastStatus: integer("last_status"),
+    lastError: text("last_error"),
+    deliveredAt: timestamp("delivered_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("webhook_deliveries_endpoint_event_unique").on(t.endpointId, t.eventId),
+    index("webhook_deliveries_due_idx").on(t.status, t.nextAttemptAt),
+    index("webhook_deliveries_endpoint_idx").on(t.endpointId, t.createdAt),
+    check("webhook_deliveries_status", sql`${t.status} in ('pending', 'delivered', 'failed')`),
+    ownerPolicy("webhook_deliveries"),
   ],
 ).enableRLS();

@@ -8,6 +8,7 @@ import {
   Flag,
   Timer,
   UserRound,
+  Webhook,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useOptimistic, useTransition } from "react";
@@ -104,7 +105,9 @@ export function BellMenu({ items, unread }: { items: NotificationItem[]; unread:
                       ? Flag
                       : n.type === "timer_long"
                         ? Timer
-                        : CalendarClock;
+                        : n.type === "webhook_paused"
+                          ? Webhook
+                          : CalendarClock;
               return (
                 <DropdownMenuItem
                   key={n.id}
@@ -117,6 +120,7 @@ export function BellMenu({ items, unread }: { items: NotificationItem[]; unread:
                       n.type === "task_overdue" ||
                         n.type === "deadline_today" ||
                         n.type === "deadline_overdue" ||
+                        n.type === "webhook_paused" ||
                         n.important
                         ? "text-red-600 dark:text-red-400"
                         : "text-muted-foreground",

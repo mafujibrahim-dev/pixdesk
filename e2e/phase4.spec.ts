@@ -1,12 +1,41 @@
+import { createHmac } from "node:crypto";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { hasOwnerLogin, NEEDS_LOGIN, signInAsOwner } from "./helpers";
 
 /*
  * Phase 4 acceptance, end to end, against the real database: make an API key in Settings → API,
  * use it to create a client, project and task, see the task in the app, check a read-only call
- * is refused without the scope, revoke the key and see it stop working. The test deletes its
- * client for good (project and task go with it) and removes its key at the end.
+ * is refused without the scope, revoke the key and see it stop working. A webhook pointing at a
+ * small receiver inside the test gets a signed test event and a signed client.created. The test
+ * deletes its client for good (project and task go with it), its webhook and its key.
  */
+
+type Received = { headers: Record<string, string | string[] | undefined>; body: string };
+
+/** A local HTTP server that records what it receives. */
+async function receiver() {
+  const got: Received[] = [];
+  const server: Server = createServer((req, res) => {
+    let body = "";
+    req.on("data", (c) => (body += c));
+    req.on("end", () => {
+      got.push({ headers: req.headers, body });
+      res.writeHead(200).end("ok");
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const port = (server.address() as AddressInfo).port;
+  return { got, url: `http://127.0.0.1:${port}/hook`, close: () => server.close() };
+}
+
+function signedBy(r: Received, secret: string) {
+  const header = String(r.headers["pixdesk-signature"] ?? "");
+  const parts = Object.fromEntries(header.split(",").map((p) => p.split("=")));
+  const expected = createHmac("sha256", secret).update(`${parts.t}.${r.body}`).digest("hex");
+  return parts.v1 === expected;
+}
 
 const SLOW = { timeout: 30_000 };
 
@@ -15,15 +44,17 @@ test.describe("Phase 4 acceptance", () => {
   test.skip(({ isMobile }) => isMobile, "Runs once, on desktop");
 
   test("API key → create through the API → revoke", async ({ page, request }) => {
-    test.setTimeout(300_000);
+    test.setTimeout(420_000);
     const stamp = Date.now().toString(36);
     const name = `E2E API ${stamp}`;
     const keyName = `E2E key ${stamp}`;
+    const hookName = `E2E hook ${stamp}`;
+    const hooks = await receiver();
 
     await signInAsOwner(page);
     try {
       // A key with clients, projects and tasks write.
-      await page.goto("/settings/api");
+      await open(page, "/settings/api");
       await page.getByRole("button", { name: "New key" }).click();
       const dialog = page.getByRole("dialog");
       await dialog.getByLabel("Name").fill(keyName);
@@ -37,6 +68,24 @@ test.describe("Phase 4 acceptance", () => {
       await page.getByRole("button", { name: "I've copied it" }).click();
       await expect(page.getByText(keyName)).toBeVisible(SLOW);
 
+      // A webhook for client.created, pointing at the receiver.
+      await open(page, "/settings/webhooks");
+      await page.getByRole("button", { name: "Add webhook" }).first().click();
+      const form = page.getByRole("dialog");
+      await form.getByLabel("Name").fill(hookName);
+      await form.getByLabel("URL").fill(hooks.url);
+      await form.getByLabel("Client created").check();
+      await form.getByRole("button", { name: "Save" }).click();
+      const secretBox = page.getByTestId("webhook-secret");
+      await expect(secretBox).toHaveText(/^whsec_/, SLOW);
+      const secret = (await secretBox.textContent())!;
+      await page.getByRole("button", { name: "I've copied it" }).click();
+      const hookRow = page.getByRole("listitem", { name: hookName });
+      await hookRow.getByRole("button", { name: "Send test" }).click();
+      await expect(page.getByText("Test delivered (HTTP 200)")).toBeVisible(SLOW);
+      const ping = hooks.got.find((r) => r.headers["pixdesk-event"] === "webhook.test");
+      expect(ping && signedBy(ping, secret)).toBe(true);
+
       const auth = { Authorization: `Bearer ${key}` };
       const me = await request.get("/api/v1/me", { headers: auth });
       expect(me.status()).toBe(200);
@@ -49,6 +98,17 @@ test.describe("Phase 4 acceptance", () => {
       });
       expect(client.status()).toBe(201);
       const clientId = (await client.json()).id as string;
+
+      // The webhook gets a signed client.created with the client in it, within seconds.
+      await expect
+        .poll(() => hooks.got.find((r) => r.headers["pixdesk-event"] === "client.created"), SLOW)
+        .toBeTruthy();
+      const created = hooks.got.find((r) => r.headers["pixdesk-event"] === "client.created")!;
+      expect(signedBy(created, secret)).toBe(true);
+      expect(JSON.parse(created.body)).toMatchObject({
+        type: "client.created",
+        data: { id: clientId, name, leadSource: "Website" },
+      });
       const project = await request.post("/api/v1/projects", {
         headers: auth,
         data: { clientId, title: `${name} project`, currency: "USD", value: "300.00" },
@@ -67,13 +127,13 @@ test.describe("Phase 4 acceptance", () => {
       expect(bad.status()).toBe(422);
 
       // The app shows what the API made, and says where it came from.
-      await page.goto(`/clients/${clientId}`);
+      await open(page, `/clients/${clientId}`);
       await expect(page.getByRole("heading", { name })).toBeVisible(SLOW);
       await page.getByRole("tab", { name: "Activity" }).click();
       await expect(page.getByText(`via API: ${keyName}`).first()).toBeVisible(SLOW);
 
       // Revoke: the key stops working at once.
-      await page.goto("/settings/api");
+      await open(page, "/settings/api");
       const row = page.getByRole("listitem").filter({ hasText: keyName });
       await row.getByRole("button", { name: "Revoke" }).click();
       await page.getByRole("alertdialog").getByRole("button", { name: "Revoke" }).click();
@@ -82,10 +142,17 @@ test.describe("Phase 4 acceptance", () => {
       await row.getByRole("button", { name: "Remove" }).click();
       await expect(row).toHaveCount(0, SLOW);
     } finally {
-      await cleanUp(page, name, keyName);
+      hooks.close();
+      await cleanUp(page, name, keyName, hookName);
     }
   });
 });
+
+/** Goes to a page and waits until it is interactive (a click before hydration does nothing). */
+async function open(page: Page, url: string) {
+  await page.goto(url);
+  await page.waitForLoadState("networkidle");
+}
 
 async function appears(locator: Locator) {
   return locator
@@ -95,9 +162,16 @@ async function appears(locator: Locator) {
     .catch(() => false);
 }
 
-/** Deletes the test client (its project and task go with it) for good, and its key. */
-async function cleanUp(page: Page, name: string, keyName: string) {
-  await page.goto("/settings/api");
+/** Deletes the test client (its project and task go with it) for good, its webhook and its key. */
+async function cleanUp(page: Page, name: string, keyName: string, hookName: string) {
+  await open(page, "/settings/webhooks");
+  const hook = page.getByRole("listitem", { name: hookName });
+  if (await appears(hook)) {
+    await hook.getByRole("button", { name: "Delete" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Delete" }).click();
+    await expect(hook).toHaveCount(0, SLOW);
+  }
+  await open(page, "/settings/api");
   const key = page.getByRole("listitem").filter({ hasText: keyName });
   if (await appears(key.getByRole("button", { name: "Revoke" }))) {
     await key.getByRole("button", { name: "Revoke" }).click();
@@ -106,7 +180,7 @@ async function cleanUp(page: Page, name: string, keyName: string) {
   if (await appears(key.getByRole("button", { name: "Remove" }))) {
     await key.getByRole("button", { name: "Remove" }).click();
   }
-  await page.goto("/clients?view=list");
+  await open(page, "/clients?view=list");
   const link = page.getByRole("link", { name: new RegExp(name) });
   if (await appears(link)) {
     await link.first().click();
@@ -114,7 +188,7 @@ async function cleanUp(page: Page, name: string, keyName: string) {
     await page.getByRole("alertdialog").getByRole("button", { name: "Delete" }).click();
     await expect(page).toHaveURL(/\/clients$/, SLOW);
   }
-  await page.goto("/settings/trash");
+  await open(page, "/settings/trash");
   const row = page.getByRole("listitem").filter({ hasText: name });
   if (await appears(row)) {
     await row.first().getByRole("button", { name: "Delete forever" }).click();

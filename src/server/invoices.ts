@@ -623,7 +623,6 @@ export async function setInvoiceStatus(ownerId: string, id: string, to: "sent" |
         ...(to === "sent" ? { sentAt: new Date() } : to === "draft" ? { sentAt: null } : {}),
       })
       .where(eq(i.id, id));
-    if (to === "sent") await refreshInvoice(tx, ownerId, id);
     if (to === "void") {
       const items = await tx
         .select({ id: s.invoiceItems.id })
@@ -638,9 +637,14 @@ export async function setInvoiceStatus(ownerId: string, id: string, to: "sent" |
     await logActivity(tx, ownerId, {
       entityType: "invoice",
       entityId: id,
-      action: "updated",
+      action: "status_changed",
+      field: "status",
+      before: inv.status,
+      after: to,
       summary: `${messages.activity.kinds.invoice} ${inv.number}: ${t.status[inv.status]} → ${t.status[to]}`,
     });
+    // After the "sent" line, so payments already made move it on to part-paid/paid in order.
+    if (to === "sent") await refreshInvoice(tx, ownerId, id);
     await notificationsStale(tx, ownerId);
   });
 }

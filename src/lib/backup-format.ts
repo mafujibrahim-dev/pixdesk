@@ -34,9 +34,11 @@ export const BACKUP_TABLES = [
   "activity_log",
   "notifications",
   "api_keys",
+  "webhook_endpoints",
 ] as const;
 export type BackupTable = (typeof BACKUP_TABLES)[number];
-export const NOT_BACKED_UP = ["backups"] as const;
+/** Not in backups: the backup list itself, and the webhook outbox (sent or expiring within 30 days). */
+export const NOT_BACKED_UP = ["backups", "webhook_events", "webhook_deliveries"] as const;
 
 export const BACKUP_FORMAT = "pixdesk-backup";
 export const BACKUP_VERSION = 1;
