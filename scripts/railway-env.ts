@@ -35,6 +35,8 @@ function main() {
   const out: Record<string, string> = {};
   for (const k of REQUIRED) out[k] = env[k]!;
   out.NEXT_PUBLIC_APP_URL = url;
+  // The port Railway's domain points at (choose 3000 when it asks).
+  out.PORT = "3000";
   for (const k of OPTIONAL) if (env[k]) out[k] = env[k]!;
   // The live server receives Telegram through a webhook (your PC then stops polling).
   if (env.TELEGRAM_BOT_TOKEN) {
