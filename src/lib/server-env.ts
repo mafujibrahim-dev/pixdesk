@@ -22,7 +22,7 @@ const serverSchema = z.object({
   TELEGRAM_API_URL: z.url().optional(),
 });
 
-export const serverEnv = serverSchema.parse({
+const raw = {
   DATABASE_URL: process.env.DATABASE_URL,
   ALLOWED_EMAIL: process.env.ALLOWED_EMAIL,
   SUPABASE_SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY,
@@ -35,4 +35,16 @@ export const serverEnv = serverSchema.parse({
   TELEGRAM_WEBHOOK_SECRET: process.env.TELEGRAM_WEBHOOK_SECRET || undefined,
   TELEGRAM_MODE: process.env.TELEGRAM_MODE || undefined,
   TELEGRAM_API_URL: process.env.TELEGRAM_API_URL || undefined,
-});
+};
+
+/**
+ * `next build` loads every route to collect its settings, but the build (Docker on Railway)
+ * has no secrets: there the values are optional. The running server checks them strictly.
+ */
+const building = process.env.NEXT_PHASE === "phase-production-build";
+
+export const serverEnv: z.output<typeof serverSchema> = building
+  ? (serverSchema.partial().parse(
+      Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, v || undefined])),
+    ) as z.output<typeof serverSchema>)
+  : serverSchema.parse(raw);
