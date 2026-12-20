@@ -4,7 +4,7 @@ import { addDays } from "@/lib/date-range";
 import { formatRate, invertRate, parseRate, rateFromNumber } from "@/lib/fx";
 import { CURRENCIES, type Currency } from "@/lib/money";
 import { todayKey } from "@/lib/time";
-import { db, owned, schema as s } from "./core";
+import { db, owned, schema as s, keepExisting } from "./core";
 
 /**
  * Daily exchange rates. Fetched only when a form or save needs one, then cached per day in
@@ -108,12 +108,7 @@ export async function getRate(
     rate: r,
     source,
   }));
-  await db
-    .insert(s.fxRates)
-    .values(rows)
-    .onConflictDoNothing({
-      target: [s.fxRates.ownerId, s.fxRates.day, s.fxRates.base, s.fxRates.quote],
-    });
+  await db.insert(s.fxRates).values(rows).onDuplicateKeyUpdate(keepExisting);
   return { rate, source };
 }
 

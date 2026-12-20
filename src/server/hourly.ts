@@ -7,7 +7,7 @@ import { monthRange } from "@/lib/date-range";
 import { parseToMinor, type Currency } from "@/lib/money";
 import { localDayBounds, todayKey } from "@/lib/time";
 import { hoursText } from "@/lib/timekeeping";
-import { db, live, schema as s, UserError } from "./core";
+import { db, live, schema as s, UserError, matched } from "./core";
 import { addToDraft } from "./invoices";
 import type { ProjectRow } from "./projects";
 
@@ -35,7 +35,7 @@ export async function projectHourly(
   totalSeconds: number,
 ): Promise<ProjectHourly> {
   const [received] = await db
-    .select({ netBdt: sql<string>`coalesce(sum(${s.payments.netBdtMinor}), 0)::text` })
+    .select({ netBdt: sql<string>`coalesce(sum(${s.payments.netBdtMinor}), 0)` })
     .from(s.payments)
     .where(and(live(s.payments, ownerId), eq(s.payments.projectId, project.id)));
   const receivedBdt = BigInt(received?.netBdt ?? "0");
@@ -66,7 +66,7 @@ export async function projectHourly(
         )
         .limit(1),
       db
-        .select({ seconds: sql<number>`coalesce(sum(${te.seconds}), 0)::int` })
+        .select({ seconds: sql<number>`coalesce(sum(${te.seconds}), 0)`.mapWith(Number) })
         .from(te)
         .where(
           and(
@@ -159,9 +159,8 @@ export async function billTime(
         const updated = await tx
           .update(te)
           .set({ invoiceItemId: itemIds[n]! })
-          .where(and(live(te, ownerId), isNull(te.invoiceItemId), inArray(te.id, g.entryIds)))
-          .returning({ id: te.id });
-        if (updated.length !== g.entryIds.length) throw new UserError(t.billedMeanwhile);
+          .where(and(live(te, ownerId), isNull(te.invoiceItemId), inArray(te.id, g.entryIds)));
+        if (matched(updated) !== g.entryIds.length) throw new UserError(t.billedMeanwhile);
       }
     },
   );

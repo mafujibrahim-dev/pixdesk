@@ -10,7 +10,7 @@
  */
 import { and, eq, sql as dsql } from "drizzle-orm";
 import { localDateKey, localDayBounds } from "../src/lib/time";
-import { markCreatedInThisTransactionAsDemo, removeDemoData } from "./demo";
+import { demoRows, removeDemoData } from "./demo";
 import { seedMoney } from "./demo-money";
 import { connect, findUserId, requireEnv, schema } from "./lib";
 
@@ -182,14 +182,14 @@ async function main() {
   const ownerId = await findUserId(email);
   if (!ownerId) throw new Error("Owner account not found. Run `pnpm owner:create` first.");
 
-  const { sql, db } = connect();
+  const { db, end } = connect();
   try {
     if (moneyOnly) {
       await addMoneyToExistingDemo(db, ownerId);
       return;
     }
     const [{ count } = { count: 0 }] = await db
-      .select({ count: dsql<number>`count(*)::int` })
+      .select({ count: dsql<number>`count(*)`.mapWith(Number) })
       .from(s.clients)
       .where(and(eq(s.clients.ownerId, ownerId), eq(s.clients.isDemo, true)));
 
@@ -231,28 +231,27 @@ async function main() {
       /* Clients + notes */
       const clientIds: Record<string, string> = {};
       for (const c of CLIENTS) {
-        const [row] = await tx
-          .insert(s.clients)
-          .values({
-            ownerId,
-            name: c.name,
-            company: c.company,
-            website: c.website,
-            email: c.email,
-            phone: c.phone,
-            phoneCountry: c.phoneCountry,
-            country: c.country,
-            timezone: c.timezone,
-            leadSourceId: sourceId(c.source),
-            stage: c.stage,
-            lostReason: c.lostReason ?? null,
-            expectedValueMinor: c.expected?.minor ?? null,
-            expectedCurrency: c.expected?.currency ?? null,
-            nextFollowUpAt: c.followUpInDays === undefined ? null : at(c.followUpInDays, 10),
-            tags: c.tags,
-          })
-          .returning({ id: s.clients.id });
-        if (!row) throw new Error("Insert failed");
+        const row = { id: crypto.randomUUID() };
+        await tx.insert(s.clients).values({
+          id: row.id,
+          isDemo: true,
+          ownerId,
+          name: c.name,
+          company: c.company,
+          website: c.website,
+          email: c.email,
+          phone: c.phone,
+          phoneCountry: c.phoneCountry,
+          country: c.country,
+          timezone: c.timezone,
+          leadSourceId: sourceId(c.source),
+          stage: c.stage,
+          lostReason: c.lostReason ?? null,
+          expectedValueMinor: c.expected?.minor ?? null,
+          expectedCurrency: c.expected?.currency ?? null,
+          nextFollowUpAt: c.followUpInDays === undefined ? null : at(c.followUpInDays, 10),
+          tags: c.tags,
+        });
         clientIds[c.key] = row.id;
 
         if (c.notes.length) {
@@ -268,76 +267,74 @@ async function main() {
       };
 
       /* Projects */
-      const projectRows = await tx
-        .insert(s.projects)
-        .values([
-          {
-            ownerId,
-            clientId: cid("harbour"),
-            title: "GTM + GA4 setup",
-            serviceType: "Tracking setup",
-            pricingType: "fixed" as const,
-            valueMinor: 65000n,
-            currency: "GBP",
-            statusId: statusId("In progress"),
-            paymentStatus: "unpaid" as const,
-            startDate: day(-6),
-            deadline: day(3),
-            paymentDueDate: day(10),
-            revisionsIncluded: 2,
-            sourcePlatform: "Upwork",
-            description: "Clean GTM container, GA4 ecommerce events, consent mode v2.",
-          },
-          {
-            ownerId,
-            clientId: cid("brightpath"),
-            title: "Meta CAPI server-side (Stape)",
-            serviceType: "Server-side tracking",
-            pricingType: "fixed" as const,
-            valueMinor: 120000n,
-            currency: "USD",
-            statusId: statusId("Waiting on client"),
-            paymentStatus: "partially_paid" as const,
-            startDate: day(-12),
-            deadline: day(1),
-            paymentDueDate: day(-2),
-            revisionsIncluded: 3,
-            sourcePlatform: "Upwork",
-            description: "Stape sGTM container, Meta CAPI with lead quality events from CRM.",
-          },
-          {
-            ownerId,
-            clientId: cid("brightpath"),
-            title: "Google Ads management",
-            serviceType: "Ads management",
-            pricingType: "retainer" as const,
-            valueMinor: 80000n,
-            currency: "USD",
-            statusId: statusId("Not started"),
-            paymentStatus: "not_applicable" as const,
-            startDate: day(14),
-            revisionsIncluded: 0,
-            sourcePlatform: "Direct",
-          },
-          {
-            ownerId,
-            clientId: cid("vogel"),
-            title: "Google Ads audit",
-            serviceType: "Audit",
-            pricingType: "fixed" as const,
-            valueMinor: 45000n,
-            currency: "EUR",
-            statusId: statusId("Completed"),
-            paymentStatus: "paid" as const,
-            startDate: day(-30),
-            deadline: day(-20),
-            paymentDueDate: day(-10),
-            revisionsIncluded: 1,
-            sourcePlatform: "Direct",
-            description: "Account audit with wasted-spend report and Shopping feed fixes.",
-          },
-        ])
-        .returning({ id: s.projects.id, title: s.projects.title });
+      const projectRows = demoRows([
+        {
+          ownerId,
+          clientId: cid("harbour"),
+          title: "GTM + GA4 setup",
+          serviceType: "Tracking setup",
+          pricingType: "fixed" as const,
+          valueMinor: 65000n,
+          currency: "GBP",
+          statusId: statusId("In progress"),
+          paymentStatus: "unpaid" as const,
+          startDate: day(-6),
+          deadline: day(3),
+          paymentDueDate: day(10),
+          revisionsIncluded: 2,
+          sourcePlatform: "Upwork",
+          description: "Clean GTM container, GA4 ecommerce events, consent mode v2.",
+        },
+        {
+          ownerId,
+          clientId: cid("brightpath"),
+          title: "Meta CAPI server-side (Stape)",
+          serviceType: "Server-side tracking",
+          pricingType: "fixed" as const,
+          valueMinor: 120000n,
+          currency: "USD",
+          statusId: statusId("Waiting on client"),
+          paymentStatus: "partially_paid" as const,
+          startDate: day(-12),
+          deadline: day(1),
+          paymentDueDate: day(-2),
+          revisionsIncluded: 3,
+          sourcePlatform: "Upwork",
+          description: "Stape sGTM container, Meta CAPI with lead quality events from CRM.",
+        },
+        {
+          ownerId,
+          clientId: cid("brightpath"),
+          title: "Google Ads management",
+          serviceType: "Ads management",
+          pricingType: "retainer" as const,
+          valueMinor: 80000n,
+          currency: "USD",
+          statusId: statusId("Not started"),
+          paymentStatus: "not_applicable" as const,
+          startDate: day(14),
+          revisionsIncluded: 0,
+          sourcePlatform: "Direct",
+        },
+        {
+          ownerId,
+          clientId: cid("vogel"),
+          title: "Google Ads audit",
+          serviceType: "Audit",
+          pricingType: "fixed" as const,
+          valueMinor: 45000n,
+          currency: "EUR",
+          statusId: statusId("Completed"),
+          paymentStatus: "paid" as const,
+          startDate: day(-30),
+          deadline: day(-20),
+          paymentDueDate: day(-10),
+          revisionsIncluded: 1,
+          sourcePlatform: "Direct",
+          description: "Account audit with wasted-spend report and Shopping feed fixes.",
+        },
+      ]);
+      await tx.insert(s.projects).values(projectRows);
       const pid = (title: string) => {
         const id = projectRows.find((p) => p.title === title)?.id;
         if (!id) throw new Error(`Unknown project ${title}`);
@@ -348,106 +345,104 @@ async function main() {
       const audit = pid("Google Ads audit");
 
       /* Tasks: one due today (high), one overdue, personal tasks */
-      const taskRows = await tx
-        .insert(s.tasks)
-        .values([
-          {
-            ownerId,
-            projectId: gtm,
-            title: "Audit existing GTM container",
-            priority: "medium" as const,
-            status: "done" as const,
-            dueAt: at(-4),
-            completedAt: at(-4, 14),
-            sortOrder: 0,
-          },
-          {
-            ownerId,
-            projectId: gtm,
-            title: "Build GA4 ecommerce data layer",
-            priority: "high" as const,
-            status: "doing" as const,
-            dueAt: at(0),
-            sortOrder: 1,
-          },
-          {
-            ownerId,
-            projectId: gtm,
-            title: "Set up consent mode v2",
-            priority: "medium" as const,
-            status: "todo" as const,
-            dueAt: at(2),
-            sortOrder: 2,
-          },
-          {
-            ownerId,
-            projectId: gtm,
-            title: "QA purchase event in DebugView",
-            priority: "medium" as const,
-            status: "todo" as const,
-            dueAt: at(3),
-            sortOrder: 3,
-          },
-          {
-            ownerId,
-            projectId: capi,
-            title: "Get CRM webhook access from client",
-            priority: "urgent" as const,
-            status: "todo" as const,
-            dueAt: at(-1),
-            sortOrder: 0,
-          },
-          {
-            ownerId,
-            projectId: capi,
-            title: "Deploy Stape sGTM container",
-            priority: "high" as const,
-            status: "done" as const,
-            dueAt: at(-5),
-            completedAt: at(-5, 15),
-            sortOrder: 1,
-          },
-          {
-            ownerId,
-            projectId: capi,
-            title: "Map lead quality events",
-            priority: "medium" as const,
-            status: "todo" as const,
-            dueAt: at(1),
-            sortOrder: 2,
-          },
-          {
-            ownerId,
-            projectId: audit,
-            title: "Send audit report PDF",
-            priority: "medium" as const,
-            status: "done" as const,
-            dueAt: at(-21),
-            completedAt: at(-21, 11),
-            sortOrder: 0,
-          },
-          {
-            ownerId,
-            projectId: null,
-            title: "Send Upwork proposal to 3 new Shopify jobs",
-            priority: "medium" as const,
-            status: "todo" as const,
-            dueAt: at(0, 12),
-            sortOrder: 0,
-          },
-          {
-            ownerId,
-            projectId: null,
-            title: "Weekly LinkedIn post",
-            priority: "low" as const,
-            status: "todo" as const,
-            dueAt: at(0, 15),
-            isRecurring: true,
-            recurrenceRule: "FREQ=WEEKLY;BYDAY=SU",
-            sortOrder: 1,
-          },
-        ])
-        .returning({ id: s.tasks.id, title: s.tasks.title });
+      const taskRows = demoRows([
+        {
+          ownerId,
+          projectId: gtm,
+          title: "Audit existing GTM container",
+          priority: "medium" as const,
+          status: "done" as const,
+          dueAt: at(-4),
+          completedAt: at(-4, 14),
+          sortOrder: 0,
+        },
+        {
+          ownerId,
+          projectId: gtm,
+          title: "Build GA4 ecommerce data layer",
+          priority: "high" as const,
+          status: "doing" as const,
+          dueAt: at(0),
+          sortOrder: 1,
+        },
+        {
+          ownerId,
+          projectId: gtm,
+          title: "Set up consent mode v2",
+          priority: "medium" as const,
+          status: "todo" as const,
+          dueAt: at(2),
+          sortOrder: 2,
+        },
+        {
+          ownerId,
+          projectId: gtm,
+          title: "QA purchase event in DebugView",
+          priority: "medium" as const,
+          status: "todo" as const,
+          dueAt: at(3),
+          sortOrder: 3,
+        },
+        {
+          ownerId,
+          projectId: capi,
+          title: "Get CRM webhook access from client",
+          priority: "urgent" as const,
+          status: "todo" as const,
+          dueAt: at(-1),
+          sortOrder: 0,
+        },
+        {
+          ownerId,
+          projectId: capi,
+          title: "Deploy Stape sGTM container",
+          priority: "high" as const,
+          status: "done" as const,
+          dueAt: at(-5),
+          completedAt: at(-5, 15),
+          sortOrder: 1,
+        },
+        {
+          ownerId,
+          projectId: capi,
+          title: "Map lead quality events",
+          priority: "medium" as const,
+          status: "todo" as const,
+          dueAt: at(1),
+          sortOrder: 2,
+        },
+        {
+          ownerId,
+          projectId: audit,
+          title: "Send audit report PDF",
+          priority: "medium" as const,
+          status: "done" as const,
+          dueAt: at(-21),
+          completedAt: at(-21, 11),
+          sortOrder: 0,
+        },
+        {
+          ownerId,
+          projectId: null,
+          title: "Send Upwork proposal to 3 new Shopify jobs",
+          priority: "medium" as const,
+          status: "todo" as const,
+          dueAt: at(0, 12),
+          sortOrder: 0,
+        },
+        {
+          ownerId,
+          projectId: null,
+          title: "Weekly LinkedIn post",
+          priority: "low" as const,
+          status: "todo" as const,
+          dueAt: at(0, 15),
+          isRecurring: true,
+          recurrenceRule: "FREQ=WEEKLY;BYDAY=SU",
+          sortOrder: 1,
+        },
+      ]);
+      await tx.insert(s.tasks).values(taskRows);
       const dataLayerTask = taskRows.find((t) => t.title === "Build GA4 ecommerce data layer")?.id;
 
       /* Checklists */
@@ -562,8 +557,6 @@ async function main() {
         },
       ]);
 
-      await markCreatedInThisTransactionAsDemo(tx, ownerId);
-
       /* Money: payments, invoices, a retainer and expenses (all is_demo). */
       const money = await seedMoney({ tx, ownerId, day, cid, pid });
       console.log(
@@ -571,7 +564,7 @@ async function main() {
       );
 
       const [check] = await tx
-        .select({ n: dsql<number>`count(*)::int` })
+        .select({ n: dsql<number>`count(*)`.mapWith(Number) })
         .from(s.tasks)
         .where(and(eq(s.tasks.ownerId, ownerId), eq(s.tasks.isDemo, true)));
       console.log(
@@ -579,7 +572,7 @@ async function main() {
       );
     });
   } finally {
-    await sql.end();
+    await end();
   }
 }
 
@@ -590,7 +583,7 @@ async function main() {
 async function addMoneyToExistingDemo(db: ReturnType<typeof connect>["db"], ownerId: string) {
   await db.transaction(async (tx) => {
     const [existing] = await tx
-      .select({ n: dsql<number>`count(*)::int` })
+      .select({ n: dsql<number>`count(*)`.mapWith(Number) })
       .from(s.payments)
       .where(and(eq(s.payments.ownerId, ownerId), eq(s.payments.isDemo, true)));
     if (existing?.n) throw new Error("Demo money already exists. Use `pnpm db:unseed` first.");

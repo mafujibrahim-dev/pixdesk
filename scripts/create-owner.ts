@@ -3,15 +3,16 @@
  *
  *   pnpm owner:create
  *
- * - Stores ALLOWED_EMAIL in private.app_config (read by the sign-up guard hook).
- * - Creates the Supabase user if missing. You type the password here; it is never
- *   written to disk or logs.
+ * - Creates the Supabase user if missing (sign-in stays on Supabase until step M2 of
+ *   docs/plans/mysql-migration.md). You type the password here; it is never written to
+ *   disk or logs.
+ * - Adds the owner row to the MySQL users table, with the Supabase user's id.
  * - Inserts default settings, lead sources and project statuses (safe to re-run).
  *
  * 2FA is set up in the browser on first sign-in.
  */
 import { appendFileSync } from "node:fs";
-import { sql as dsql } from "drizzle-orm";
+import { eq, sql as dsql } from "drizzle-orm";
 import { adminClient, connect, findUserId, requireEnv, schema } from "./lib";
 import { askHidden } from "./prompt";
 
@@ -43,14 +44,10 @@ function log(step: string) {
 async function main() {
   log("start");
   const email = requireEnv("ALLOWED_EMAIL").trim().toLowerCase();
-  const { sql, db } = connect();
+  const { db, end } = connect();
+  const keep = { set: { id: dsql`id` } };
 
   try {
-    await sql`
-      INSERT INTO private.app_config (key, value) VALUES ('allowed_email', ${email})
-      ON CONFLICT (key) DO UPDATE SET value = excluded.value`;
-    console.log("✓ Sign-up guard set to the allowed email");
-
     let userId = await findUserId(email);
     if (userId) {
       console.log("✓ Owner account already exists");
@@ -73,29 +70,38 @@ async function main() {
       console.log("✓ Owner account created");
     }
 
+    const ownerId = userId;
+    const [known] = await db
+      .select({ id: schema.users.id })
+      .from(schema.users)
+      .where(eq(schema.users.id, ownerId));
+    if (!known) await db.insert(schema.users).values({ id: ownerId, email });
+    console.log("✓ Owner row in the database");
+
     await db
       .insert(schema.settings)
-      .values({ ownerId: userId, businessEmail: email })
-      .onConflictDoNothing();
+      .values({ ownerId, businessEmail: email })
+      .onDuplicateKeyUpdate({ set: { ownerId: dsql`owner_id` } });
 
     await db
       .insert(schema.leadSources)
-      .values(LEAD_SOURCES.map((name, i) => ({ ownerId: userId, name, sortOrder: i })))
-      .onConflictDoNothing();
+      .values(LEAD_SOURCES.map((name, i) => ({ ownerId, name, sortOrder: i })))
+      .onDuplicateKeyUpdate(keep);
 
     await db
       .insert(schema.projectStatuses)
-      .values(PROJECT_STATUSES.map((s, i) => ({ ownerId: userId, ...s, sortOrder: i })))
-      .onConflictDoNothing();
+      .values(PROJECT_STATUSES.map((s, i) => ({ ownerId, ...s, sortOrder: i })))
+      .onDuplicateKeyUpdate(keep);
 
     const [{ count } = { count: 0 }] = await db
-      .select({ count: dsql<number>`count(*)::int` })
-      .from(schema.leadSources);
+      .select({ count: dsql<number>`count(*)`.mapWith(Number) })
+      .from(schema.leadSources)
+      .where(eq(schema.leadSources.ownerId, ownerId));
     console.log(`✓ Defaults ready (${count} lead sources, ${PROJECT_STATUSES.length} statuses)`);
     log("done: owner and defaults ready");
     console.log("\nNext: pnpm dev, sign in, and scan the 2FA QR code.");
   } finally {
-    await sql.end();
+    await end();
   }
 }
 

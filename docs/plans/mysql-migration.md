@@ -1,6 +1,6 @@
 # Plan: move PixDesk from Supabase to cPanel (MySQL)
 
-Status: **M1 waiting for "go"**. Each step gets its own go.
+Status: **M1 done (2026-12-20). M2 waiting for "go".** Each step gets its own go.
 
 **Why:** the app will run on cPanel "Setup Node.js App" (Node 22) at https://crm.pixgads.com, and
 that server can't reach Supabase (ports 6543 and 5432 are blocked). So the database, sign-in and
@@ -67,10 +67,31 @@ all privileges on both. They default to `latin1`, which can't store Bangla or �
 **Your data:** a script copies every table from Supabase into `pixgads_crm_dev` in one go, then
 checks counts and every value, like the restore script does. From then on **the dev database is
 your working data** (Q2): the old Supabase app is frozen as a fallback and not used for new work.
-Backups to Supabase Storage stop until M3 (download a JSON backup from Settings → Data before M1).
+Backups keep going to Supabase Storage until M3 moves them to the server (this PC can reach it).
 
 **Tests:** all 213 unit tests, plus new ones for the MySQL helpers (generated-column timer rule,
 search ranking). Browser tests come in M4 with the new sign-in.
+
+## M1 result (2026-12-20)
+
+- Schema, migrations `0000`–`0002` (utf8mb4, 35 tables and 69 foreign keys, the stage-date
+  triggers) applied to `pixgads_crm_dev`; `pnpm db:check` reports it.
+- Every server module and script runs on MySQL. Helpers in `src/server/core.ts`: `matched()`
+  (rows an UPDATE matched, for compare-and-set), `keepExisting` (insert-unless-exists),
+  `insertOnce()` (a claim by unique key), `positionCase()` (drag-to-reorder), `sqlTime()` and
+  `eventTime()`.
+- Ctrl+K search matches parts of words (case-insensitive). Telegram `/paid` keeps its typo
+  tolerance: it already loads your clients, so the pg_trgm score is worked out in the app
+  (`trigramSimilarity`, tested against Postgres's own numbers).
+- Your data: `pnpm db:copy-supabase` copied all 34 tables (3,452 rows, ids kept) and read every
+  value back from MySQL; a second check with plain SQL on both sides (money totals, invoice
+  numbers, earliest and latest times) matched too. What it read is kept in `backups/`.
+  **From now on `pixgads_crm_dev` is your working data.**
+- Backups now go through one portable format (`src/lib/backup-rows.ts`): ISO times, real JSON,
+  exact money. `pnpm db:restore` runs on MySQL and also takes the Postgres backups from before
+  (version 1). Daily backups still go to Supabase Storage until M3, because this PC can reach it.
+- Found on the way: mysql2 parses JSON columns itself (MariaDB's too), so the schema's JSON type
+  no longer parses again (a stored JSON string would have failed to load).
 
 ## Questions
 

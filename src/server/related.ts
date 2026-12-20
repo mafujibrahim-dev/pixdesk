@@ -27,10 +27,7 @@ async function assertLive(ownerId: string, kind: "client" | "project", id: strin
 export async function addNote(ownerId: string, clientId: string, body: string) {
   await assertLive(ownerId, "client", clientId);
   return db.transaction(async (tx) => {
-    const [row] = await tx
-      .insert(s.clientNotes)
-      .values({ ownerId, clientId, body })
-      .returning({ id: s.clientNotes.id });
+    const [row] = await tx.insert(s.clientNotes).values({ ownerId, clientId, body }).$returningId();
     await logActivity(tx, ownerId, {
       entityType: "note",
       entityId: row!.id,
@@ -84,7 +81,7 @@ export async function addLink(
         label,
         url,
       })
-      .returning({ id: s.attachments.id });
+      .$returningId();
     await logActivity(tx, ownerId, {
       entityType: "link",
       entityId: row!.id,
@@ -153,5 +150,5 @@ export async function listActivity(
 }
 
 function sqlAfter(key: string) {
-  return sql<string>`${s.activityLog.after}->>${key}`;
+  return sql<string>`json_unquote(json_extract(${s.activityLog.after}, ${`$.${key}`}))`;
 }

@@ -4,8 +4,8 @@
  */
 import { createClient } from "@supabase/supabase-js";
 import { config } from "dotenv";
-import { drizzle } from "drizzle-orm/postgres-js";
-import postgres from "postgres";
+import { drizzle } from "drizzle-orm/mysql2";
+import mysql from "mysql2/promise";
 import * as schema from "../src/db/schema";
 
 config({ path: ".env.local" });
@@ -19,10 +19,37 @@ export function requireEnv(name: string): string {
   return value;
 }
 
-export function connect() {
-  const url = process.env.DIRECT_DATABASE_URL ?? requireEnv("DATABASE_URL");
-  const sql = postgres(url, { prepare: false, max: 1 });
-  return { sql, db: drizzle(sql, { schema }) };
+/** The same connection settings as the app (src/db/index.ts): UTC, utf8mb4, big numbers as text. */
+export function mysqlOptions(url: string): mysql.PoolOptions {
+  return {
+    uri: url,
+    connectionLimit: 2,
+    charset: "utf8mb4_unicode_ci",
+    timezone: "Z",
+    supportBigNumbers: true,
+    bigNumberStrings: true,
+    dateStrings: true,
+    connectTimeout: 20_000,
+  };
+}
+
+export function connect(url = requireEnv("DATABASE_URL")) {
+  if (!url.startsWith("mysql://")) {
+    console.error("DATABASE_URL must be a mysql:// URL (see docs/plans/mysql-migration.md).");
+    process.exit(1);
+  }
+  const pool = mysql.createPool(mysqlOptions(url));
+  pool.on("connection", (c) => {
+    c.query("SET time_zone = '+00:00'");
+  });
+  const db = drizzle(pool, { schema, mode: "default" });
+  return { pool, db, end: () => pool.end() };
+}
+
+/** Rows a mysql2 UPDATE/DELETE matched. */
+export function matched(result: unknown): number {
+  const header = Array.isArray(result) ? result[0] : result;
+  return (header as { affectedRows?: number } | undefined)?.affectedRows ?? 0;
 }
 
 export function adminClient() {

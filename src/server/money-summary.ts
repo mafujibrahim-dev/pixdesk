@@ -40,22 +40,22 @@ export async function clientMoney(
   const x = s.expenses;
   const [pays, net, exp, invoices, reporting] = await Promise.all([
     db
-      .select({ currency: p.currency, minor: sql<string>`sum(${p.grossMinor})::text` })
+      .select({ currency: p.currency, minor: sql<string>`sum(${p.grossMinor})` })
       .from(p)
       .where(and(live(p, ownerId), eq(p.clientId, clientId)))
       .groupBy(p.currency),
     db
       .select({
-        count: sql<number>`count(*)::int`,
-        bdt: sql<string>`coalesce(sum(${p.netBdtMinor}), 0)::text`,
-        rep: sql<string>`coalesce(sum(${p.netReportingMinor}), 0)::text`,
+        count: sql<number>`count(*)`.mapWith(Number),
+        bdt: sql<string>`coalesce(sum(${p.netBdtMinor}), 0)`,
+        rep: sql<string>`coalesce(sum(${p.netReportingMinor}), 0)`,
       })
       .from(p)
       .where(and(live(p, ownerId), eq(p.clientId, clientId))),
     db
       .select({
-        bdt: sql<string>`coalesce(sum(${x.amountBdtMinor}), 0)::text`,
-        rep: sql<string>`coalesce(sum(${x.amountReportingMinor}), 0)::text`,
+        bdt: sql<string>`coalesce(sum(${x.amountBdtMinor}), 0)`,
+        rep: sql<string>`coalesce(sum(${x.amountReportingMinor}), 0)`,
       })
       .from(x)
       .where(and(live(x, ownerId), eq(x.clientId, clientId))),
@@ -104,9 +104,9 @@ export async function dashboardMoney(ownerId: string, today: string): Promise<Da
     listInvoices(ownerId),
     db
       .select({
-        count: sql<number>`count(*)::int`,
-        gross: sql<string>`coalesce(sum(${p.grossBdtMinor}), 0)::text`,
-        net: sql<string>`coalesce(sum(${p.netBdtMinor}), 0)::text`,
+        count: sql<number>`count(*)`.mapWith(Number),
+        gross: sql<string>`coalesce(sum(${p.grossBdtMinor}), 0)`,
+        net: sql<string>`coalesce(sum(${p.netBdtMinor}), 0)`,
       })
       .from(p)
       .where(and(live(p, ownerId), gte(p.receivedOn, range.from), lte(p.receivedOn, range.to))),

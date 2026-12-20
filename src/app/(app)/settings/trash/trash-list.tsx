@@ -4,11 +4,12 @@ import { RotateCcw, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useTransition } from "react";
 import { toast } from "sonner";
+import { Ago } from "@/components/ago";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm";
 import { Badge } from "@/components/ui/misc";
 import { truncate } from "@/lib/activity-summary";
-import { formatDate, relative } from "@/lib/format";
+import { formatDate } from "@/lib/format";
 import { fill, messages } from "@/lib/i18n";
 import { purgeItem, restoreItem } from "@/server/actions/trash";
 import type { EntityType } from "@/server/core";
@@ -78,7 +79,8 @@ export function TrashList({ items, days }: { items: Item[]; days: number }) {
                 <span className="truncate font-medium">{truncate(item.label, 80)}</span>
               </div>
               <p className="text-muted-foreground mt-1 text-xs">
-                {fill(t.deletedWhen, { when: relative(deletedAt) })} ·{" "}
+                {/* Seconds-precise ("5 seconds ago"): <Ago> keeps the server and browser text apart. */}
+                <Ago date={deletedAt} template={t.deletedWhen} /> ·{" "}
                 {fill(t.goneOn, { date: formatDate(goneOn) })}
                 {extras ? ` · ${fill(t.includes, { items: extras })}` : ""}
               </p>

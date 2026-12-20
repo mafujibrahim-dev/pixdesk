@@ -38,7 +38,7 @@ function init() {
   );
   console.log("✓ Added a new VAULT_KEY to .env.local.");
   console.log(
-    "  Copy it into your password manager now, and into Railway's variables when you deploy.",
+    "  Copy it into your password manager now, and into the live app's environment when you deploy.",
   );
   console.log("  Without it nobody, including you, can read the vault's secrets.");
 }
@@ -51,38 +51,49 @@ async function rotate() {
     keys.push(parseVaultKey(env.VAULT_KEY_OLD, Number(env.VAULT_KEY_OLD_VERSION)));
   const next = parseVaultKey(newVaultKey(), current.version + 1);
 
-  const { sql } = connect();
+  const { pool, end } = connect();
   let count = 0;
   let webhooks = 0;
+  const tx = await pool.getConnection();
   try {
-    await sql.begin(async (tx) => {
-      const rows = await tx<
-        { id: string; secret_cipher: string | null; notes_cipher: string | null }[]
-      >`
-        select id, secret_cipher, notes_cipher from vault_entries for update`;
-      for (const r of rows) {
+    await tx.beginTransaction();
+    try {
+      const [rows] = await tx.query(
+        "select id, secret_cipher, notes_cipher from vault_entries for update",
+      );
+      for (const r of rows as {
+        id: string;
+        secret_cipher: string | null;
+        notes_cipher: string | null;
+      }[]) {
         const re = (stored: string | null, field: "secret" | "notes") =>
           stored === null
             ? null
             : encrypt(decrypt(stored, keys, aadFor(r.id, field)), next, aadFor(r.id, field));
-        await tx`update vault_entries
-          set secret_cipher = ${re(r.secret_cipher, "secret")}, notes_cipher = ${re(r.notes_cipher, "notes")}
-          where id = ${r.id}`;
+        await tx.query(
+          "update vault_entries set secret_cipher = ?, notes_cipher = ? where id = ?",
+          [re(r.secret_cipher, "secret"), re(r.notes_cipher, "notes"), r.id],
+        );
         count += 1;
       }
       // Webhook signing secrets (Phase 4) are encrypted with the same key.
-      const hooks = await tx<{ id: string; secret_cipher: string }[]>`
-        select id, secret_cipher from webhook_endpoints for update`;
-      for (const h of hooks) {
+      const [hooks] = await tx.query("select id, secret_cipher from webhook_endpoints for update");
+      for (const h of hooks as { id: string; secret_cipher: string }[]) {
         const aad = `${h.id}:webhook_secret`;
-        await tx`update webhook_endpoints
-          set secret_cipher = ${encrypt(decrypt(h.secret_cipher, keys, aad), next, aad)}
-          where id = ${h.id}`;
+        await tx.query("update webhook_endpoints set secret_cipher = ? where id = ?", [
+          encrypt(decrypt(h.secret_cipher, keys, aad), next, aad),
+          h.id,
+        ]);
         webhooks += 1;
       }
-    });
+      await tx.commit();
+    } catch (err) {
+      await tx.rollback();
+      throw err;
+    }
   } finally {
-    await sql.end({ timeout: 5 });
+    tx.release();
+    await end();
   }
   writeFileSync(
     ENV_PATH,
@@ -98,7 +109,7 @@ async function rotate() {
     `✓ Re-encrypted ${count} vault entr${count === 1 ? "y" : "ies"} and ${webhooks} webhook secret(s) with key version ${next.version}.`,
   );
   console.log("  .env.local now has the new VAULT_KEY (and the old one as VAULT_KEY_OLD).");
-  console.log("  Save the new key in your password manager and update Railway's VAULT_KEY,");
+  console.log("  Save the new key in your password manager and update the live app's VAULT_KEY,");
   console.log("  VAULT_KEY_VERSION, VAULT_KEY_OLD and VAULT_KEY_OLD_VERSION. You can remove the");
   console.log("  _OLD pair once every place uses the new key.");
 }

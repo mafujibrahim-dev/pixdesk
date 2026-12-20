@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, desc, eq, ilike, isNull, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, like as matches, or, sql } from "drizzle-orm";
 import { displayStatus } from "@/lib/invoice";
 import { messages } from "@/lib/i18n";
 import { formatMoney, type Currency } from "@/lib/money";
@@ -18,16 +18,17 @@ export type SearchHit = {
 const PER_TYPE = 6;
 
 /**
- * Partial, case-insensitive match on client name/company/email, project and task
- * titles, and note text. The pg_trgm indexes make this fast past 3 characters.
+ * Partial, case-insensitive match (the columns use a `_ci` collation) on client
+ * name/company/email, project and task titles, note text and invoice numbers.
+ * No typo tolerance: the account is small, so a scan is fast.
  */
 export async function search(ownerId: string, raw: string): Promise<SearchHit[]> {
   const q = raw.trim();
   if (!q) return [];
   const like = likePattern(q);
   // Exact-prefix matches first, then shorter names.
-  const rank = (col: Parameters<typeof ilike>[0]) =>
-    sql`case when ${col} ilike ${prefixPattern(q)} then 0 else 1 end`;
+  const rank = (col: Parameters<typeof matches>[0]) =>
+    sql`case when ${col} like ${prefixPattern(q)} then 0 else 1 end`;
 
   const [clients, projects, tasks, notes, invoices] = await Promise.all([
     db
@@ -42,9 +43,9 @@ export async function search(ownerId: string, raw: string): Promise<SearchHit[]>
         and(
           live(s.clients, ownerId),
           or(
-            ilike(s.clients.name, like),
-            ilike(s.clients.company, like),
-            ilike(s.clients.email, like),
+            matches(s.clients.name, like),
+            matches(s.clients.company, like),
+            matches(s.clients.email, like),
           ),
         ),
       )
@@ -54,7 +55,7 @@ export async function search(ownerId: string, raw: string): Promise<SearchHit[]>
       .select({ id: s.projects.id, title: s.projects.title, client: s.clients.name })
       .from(s.projects)
       .innerJoin(s.clients, eq(s.clients.id, s.projects.clientId))
-      .where(and(live(s.projects, ownerId), ilike(s.projects.title, like)))
+      .where(and(live(s.projects, ownerId), matches(s.projects.title, like)))
       .orderBy(rank(s.projects.title), asc(sql`length(${s.projects.title})`))
       .limit(PER_TYPE),
     db
@@ -70,7 +71,7 @@ export async function search(ownerId: string, raw: string): Promise<SearchHit[]>
         and(
           live(s.tasks, ownerId),
           or(isNull(s.tasks.projectId), isNull(s.projects.deletedAt)),
-          ilike(s.tasks.title, like),
+          matches(s.tasks.title, like),
         ),
       )
       .orderBy(rank(s.tasks.title), asc(sql`length(${s.tasks.title})`))
@@ -84,7 +85,7 @@ export async function search(ownerId: string, raw: string): Promise<SearchHit[]>
       })
       .from(s.clientNotes)
       .innerJoin(s.clients, eq(s.clients.id, s.clientNotes.clientId))
-      .where(and(live(s.clientNotes, ownerId), ilike(s.clientNotes.body, like)))
+      .where(and(live(s.clientNotes, ownerId), matches(s.clientNotes.body, like)))
       .limit(4),
     // Invoices by number ("2027-004", "pix-2027") or by client name.
     db
@@ -102,7 +103,7 @@ export async function search(ownerId: string, raw: string): Promise<SearchHit[]>
       .where(
         and(
           live(s.invoices, ownerId),
-          or(ilike(s.invoices.number, like), ilike(s.clients.name, like)),
+          or(matches(s.invoices.number, like), matches(s.clients.name, like)),
         ),
       )
       .orderBy(rank(s.invoices.number), desc(s.invoices.issueDate))

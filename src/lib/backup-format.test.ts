@@ -1,10 +1,11 @@
 import { is } from "drizzle-orm";
-import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
+import { getTableConfig, MySqlTable } from "drizzle-orm/mysql-core";
 import { describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
 import {
   BACKUP_TABLES,
   checkBackup,
+  mysqlMigrationsFor,
   csvTable,
   dhakaText,
   minorText,
@@ -15,7 +16,7 @@ import {
 describe("backup tables", () => {
   it("cover every table that has an owner", () => {
     const owned = (Object.values(schema) as unknown[])
-      .filter((v): v is PgTable => is(v, PgTable))
+      .filter((v): v is MySqlTable => is(v, MySqlTable))
       .map((tb) => getTableConfig(tb))
       .filter((c) => c.columns.some((col) => col.name === "owner_id"))
       .map((c) => c.name)
@@ -55,6 +56,15 @@ describe("checkBackup", () => {
     expect(checkBackup({ nope: 1 }).ok).toBe(false);
     expect(checkBackup({ ...base, tables: { users: [] } }).ok).toBe(false);
     expect(checkBackup({ ...base, tables: { clients: [{ owner_id: "x" }] } }).ok).toBe(false);
+    expect(checkBackup({ ...base, version: 3, tables: {} }).ok).toBe(false);
+  });
+
+  it("restores a Postgres backup (version 1, 11 migrations) into MySQL at 3", () => {
+    expect(mysqlMigrationsFor({ version: 1, migrations: 11 })).toBe(3);
+    expect(mysqlMigrationsFor({ version: 1, migrations: 9 })).toBeNull();
+    expect(mysqlMigrationsFor({ version: 2, migrations: 4 })).toBe(4);
+    // A full copy also carries the outbox and Telegram tables.
+    expect(checkBackup({ ...base, tables: { webhook_events: [{ owner_id: "o" }] } }).ok).toBe(true);
   });
 });
 

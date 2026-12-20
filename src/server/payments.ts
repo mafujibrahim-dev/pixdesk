@@ -140,7 +140,7 @@ export async function paymentFormOptions(ownerId: string): Promise<PaymentFormOp
   const firstProject = db
     .select({
       invoiceId: s.invoiceItems.invoiceId,
-      projectId: sql<string | null>`(array_agg(${s.invoiceItems.projectId}))[1]`.as("project_id"),
+      projectId: sql<string | null>`min(${s.invoiceItems.projectId})`.as("project_id"),
     })
     .from(s.invoiceItems)
     .where(live(s.invoiceItems, ownerId))
@@ -316,7 +316,7 @@ export async function savePayment(ownerId: string, v: z.output<typeof paymentInp
       const [row] = await tx
         .insert(p)
         .values({ ownerId, ...values })
-        .returning({ id: p.id });
+        .$returningId();
       if (!row) throw new Error("insert failed");
       await logActivity(tx, ownerId, {
         entityType: "payment",

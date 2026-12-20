@@ -7,7 +7,16 @@ import { formatMoney, parseToMinor, type Currency } from "@/lib/money";
 import { dueRuns, firstRepeat } from "@/lib/recurring";
 import { todayKey } from "@/lib/time";
 import type { EXPENSE_CATEGORIES, expenseInput } from "@/lib/validation/money";
-import { db, live, logActivity, notificationsStale, schema as s, UserError, type Tx } from "./core";
+import {
+  db,
+  live,
+  logActivity,
+  notificationsStale,
+  schema as s,
+  UserError,
+  type Tx,
+  matched,
+} from "./core";
 import { getRate, reportingCurrency } from "./fx";
 
 const x = s.expenses;
@@ -198,7 +207,7 @@ export async function saveExpense(ownerId: string, v: z.output<typeof expenseInp
       const [row] = await tx
         .insert(x)
         .values({ ownerId, ...values })
-        .returning({ id: x.id });
+        .$returningId();
       if (!row) throw new Error("insert failed");
       await logActivity(tx, ownerId, {
         entityType: "expense",
@@ -237,12 +246,11 @@ export async function runExpenseRepeats(ownerId: string, today: string) {
     if (!tpl.nextOn) continue;
     const anchor = Number(tpl.spentOn.slice(8, 10));
     const plan = dueRuns(tpl.nextOn, anchor, today);
-    const [claimed] = await db
+    const claim = await db
       .update(x)
       .set({ nextOn: plan.nextOn })
-      .where(and(eq(x.id, tpl.id), eq(x.nextOn, tpl.nextOn)))
-      .returning({ id: x.id });
-    if (!claimed) continue;
+      .where(and(eq(x.id, tpl.id), eq(x.nextOn, tpl.nextOn)));
+    if (matched(claim) !== 1) continue;
 
     const currency = tpl.currency as Currency;
     const reporting = tpl.reportingCurrency as Currency;
@@ -280,7 +288,7 @@ export async function runExpenseRepeats(ownerId: string, today: string) {
             note: tpl.note,
             isDemo: tpl.isDemo,
           })
-          .returning({ id: x.id });
+          .$returningId();
         if (row) {
           await logActivity(tx, ownerId, {
             entityType: "expense",

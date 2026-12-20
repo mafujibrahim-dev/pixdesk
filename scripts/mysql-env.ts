@@ -1,7 +1,8 @@
 /**
- * Double-click scripts/mysql-env.cmd. Asks for the cPanel MySQL user's password (shown as *),
- * tests it against both databases, and saves MYSQL_DEV_URL and MYSQL_LIVE_URL to .env.local.
- * The password is never printed.
+ * Double-click scripts/mysql-env.cmd (or pnpm setup:env). Asks for the cPanel MySQL user's
+ * password (shown as *), tests it against both databases, and saves MYSQL_DEV_URL and
+ * MYSQL_LIVE_URL to .env.local. DATABASE_URL (what the app and scripts use) is set to the dev
+ * database when it isn't a MySQL URL yet. The password is never printed.
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -38,12 +39,13 @@ async function main() {
     updates[key] = `mysql://${USER}:${encodeURIComponent(password)}@${HOST}:3306/${db}`;
   }
   const path = resolve(process.cwd(), ".env.local");
-  writeFileSync(
-    path,
-    upsertEnv(existsSync(path) ? readFileSync(path, "utf8") : "", updates),
-    "utf8",
+  const before = existsSync(path) ? readFileSync(path, "utf8") : "";
+  const current = /^DATABASE_URL=(.*)$/m.exec(before)?.[1]?.trim() ?? "";
+  if (!current.startsWith("mysql://")) updates.DATABASE_URL = updates.MYSQL_DEV_URL!;
+  writeFileSync(path, upsertEnv(before, updates), "utf8");
+  console.log(
+    `✓ Saved MYSQL_DEV_URL and MYSQL_LIVE_URL${updates.DATABASE_URL ? " (DATABASE_URL = dev)" : ""} to .env.local. You can close this window.`,
   );
-  console.log("✓ Saved MYSQL_DEV_URL and MYSQL_LIVE_URL to .env.local. You can close this window.");
 }
 
 main().catch((e: unknown) => {

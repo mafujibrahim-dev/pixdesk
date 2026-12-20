@@ -4,250 +4,241 @@ import {
   boolean,
   char,
   check,
+  customType,
   date,
+  datetime,
+  decimal,
   index,
-  integer,
-  jsonb,
-  numeric,
-  pgEnum,
-  pgPolicy,
-  pgTable,
+  int,
+  mysqlEnum,
+  mysqlTable,
   smallint,
   text,
-  timestamp,
+  tinyint,
   uniqueIndex,
-  uuid,
-} from "drizzle-orm/pg-core";
-import { authenticatedRole, authUid, authUsers } from "drizzle-orm/supabase";
+  varchar,
+} from "drizzle-orm/mysql-core";
+
+/*
+ * MariaDB 10.11 on cPanel (utf8mb4). Every query filters by owner_id: the app is the only way in,
+ * there is no public database API. Times are DATETIME(3) in UTC (each connection sets UTC; Drizzle
+ * reads them as UTC). Days are DATE as "YYYY-MM-DD" text. Money is BIGINT minor units.
+ */
 
 /* ------------------------------------------------------------------ */
 /* Shared column helpers                                               */
 /* ------------------------------------------------------------------ */
 
+/** UUIDs made by the app (rows keep their ids across backups and the move from Postgres). */
+const uuid = (name: string) => char(name, { length: 36 });
+const id = () =>
+  uuid("id")
+    .primaryKey()
+    .$defaultFn(() => crypto.randomUUID());
+/** UTC instant, millisecond precision (matches JavaScript dates exactly). */
+const ts = (name: string) => datetime(name, { mode: "date", fsp: 3 });
+const day = (name: string) => date(name, { mode: "string" });
+const now = sql`CURRENT_TIMESTAMP(3)`;
+
 /**
- * Every table: uuid id, owner_id (the single Supabase user), timestamps (UTC),
- * and deleted_at for soft delete (Trash keeps rows for 30 days).
+ * JSON column (MariaDB stores it as checked text). Written as JSON text; read as mysql2 hands
+ * it over, already parsed (MariaDB marks the column's format as json). Parsing again would turn
+ * a stored JSON string such as "proposal_sent" into an error.
  */
-const baseColumns = () => ({
-  id: uuid("id").primaryKey().defaultRandom(),
-  ownerId: uuid("owner_id")
-    .notNull()
-    .default(sql`auth.uid()`)
-    .references(() => authUsers.id, { onDelete: "cascade" }),
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  updatedAt: timestamp("updated_at", { withTimezone: true })
-    .notNull()
-    .defaultNow()
-    .$onUpdate(() => new Date()),
-  deletedAt: timestamp("deleted_at", { withTimezone: true }),
+const json = customType<{ data: unknown; driverData: unknown }>({
+  dataType: () => "json",
+  toDriver: (value) => JSON.stringify(value),
+  fromDriver: (value) => value,
 });
 
-/** Row-level security: a signed-in user sees and changes only their own rows. */
-const ownerPolicy = (table: string) =>
-  pgPolicy(`${table}_owner_all`, {
-    as: "permissive",
-    for: "all",
-    to: authenticatedRole,
-    using: sql`owner_id = ${authUid}`,
-    withCheck: sql`owner_id = ${authUid}`,
-  });
+/** The one person who can sign in. Its id is every row's owner_id. */
+export const users = mysqlTable(
+  "users",
+  {
+    id: uuid("id").primaryKey(),
+    email: varchar("email", { length: 254 }).notNull(),
+    createdAt: ts("created_at").notNull().default(now),
+    updatedAt: ts("updated_at")
+      .notNull()
+      .default(now)
+      .$onUpdate(() => new Date()),
+  },
+  (t) => [uniqueIndex("users_email_unique").on(t.email)],
+);
+
+/**
+ * Every table: uuid id, owner_id (the user), timestamps (UTC), and deleted_at for soft delete
+ * (Trash keeps rows for 30 days).
+ */
+const baseColumns = () => ({
+  id: id(),
+  ownerId: uuid("owner_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  createdAt: ts("created_at").notNull().default(now),
+  updatedAt: ts("updated_at")
+    .notNull()
+    .default(now)
+    .$onUpdate(() => new Date()),
+  deletedAt: ts("deleted_at"),
+});
 
 /** Money columns: integer minor units + ISO currency. */
 const minor = (name: string) => bigint(name, { mode: "bigint" });
 const currency = (name: string) => char(name, { length: 3 });
 /** Exchange rates: exact decimals (never floats), read as strings. */
-const rate = (name: string) => numeric(name, { precision: 20, scale: 10 });
+const rate = (name: string) => decimal(name, { precision: 20, scale: 10 });
 
 /* ------------------------------------------------------------------ */
-/* Enums                                                               */
+/* Enums (the value lists; columns use mysqlEnum)                      */
 /* ------------------------------------------------------------------ */
 
-export const clientStage = pgEnum("client_stage", [
-  "new_lead",
-  "opportunity",
-  "proposal_sent",
-  "won",
-  "lost",
-]);
-export const pricingType = pgEnum("pricing_type", ["fixed", "hourly", "retainer"]);
-export const paymentStatus = pgEnum("payment_status", [
-  "unpaid",
-  "partially_paid",
-  "paid",
-  "not_applicable",
-]);
-export const taskPriority = pgEnum("task_priority", ["low", "medium", "high", "urgent"]);
-export const taskStatus = pgEnum("task_status", ["todo", "doing", "done"]);
-export const feeKind = pgEnum("fee_kind", ["platform", "withdrawal"]);
-export const invoiceStatus = pgEnum("invoice_status", [
-  "draft",
-  "sent",
-  "partially_paid",
-  "paid",
-  "void",
-]);
-export const expenseCategory = pgEnum("expense_category", [
-  "tools",
-  "hosting",
-  "ads",
-  "subscriptions",
-  "other",
-]);
-export const projectUpdateType = pgEnum("project_update_type", [
-  "update",
-  "client_feedback",
-  "revision_request",
-]);
+const values = <const T extends readonly [string, ...string[]]>(enumValues: T) => ({ enumValues });
+
+export const clientStage = values(["new_lead", "opportunity", "proposal_sent", "won", "lost"]);
+export const pricingType = values(["fixed", "hourly", "retainer"]);
+export const paymentStatus = values(["unpaid", "partially_paid", "paid", "not_applicable"]);
+export const taskPriority = values(["low", "medium", "high", "urgent"]);
+export const taskStatus = values(["todo", "doing", "done"]);
+export const feeKind = values(["platform", "withdrawal"]);
+export const invoiceStatus = values(["draft", "sent", "partially_paid", "paid", "void"]);
+export const expenseCategory = values(["tools", "hosting", "ads", "subscriptions", "other"]);
+export const projectUpdateType = values(["update", "client_feedback", "revision_request"]);
 
 /* ------------------------------------------------------------------ */
 /* Settings and configurable lists                                     */
 /* ------------------------------------------------------------------ */
 
-export const settings = pgTable(
+export const settings = mysqlTable(
   "settings",
   {
     ...baseColumns(),
-    timezone: text("timezone").notNull().default("Asia/Dhaka"),
+    timezone: varchar("timezone", { length: 64 }).notNull().default("Asia/Dhaka"),
     /** 0 = Sunday … 6 = Saturday. Default Sunday–Thursday. */
-    workDays: smallint("work_days")
-      .array()
-      .notNull()
-      .default(sql`'{0,1,2,3,4}'::smallint[]`),
+    workDays: json("work_days").$type<number[]>().notNull().default([0, 1, 2, 3, 4]),
     reportingCurrency: currency("reporting_currency").notNull().default("USD"),
-    invoicePrefix: text("invoice_prefix").notNull().default("PIX"),
-    businessName: text("business_name").notNull().default("PixGads"),
-    businessEmail: text("business_email"),
-    businessWebsite: text("business_website").default("https://pixgads.com"),
+    invoicePrefix: varchar("invoice_prefix", { length: 10 }).notNull().default("PIX"),
+    businessName: varchar("business_name", { length: 120 }).notNull().default("PixGads"),
+    businessEmail: varchar("business_email", { length: 254 }),
+    businessWebsite: varchar("business_website", { length: 500 }).default("https://pixgads.com"),
     /** Last time due/overdue notifications were generated; throttles the check. */
-    notificationsSyncedAt: timestamp("notifications_synced_at", { withTimezone: true }),
+    notificationsSyncedAt: ts("notifications_synced_at"),
     /** Invoice branding (Phase 2). Empty fields are left off the PDF. */
     businessAddress: text("business_address"),
-    logoUrl: text("logo_url"),
-    taxId: text("tax_id"),
+    logoUrl: varchar("logo_url", { length: 500 }),
+    taxId: varchar("tax_id", { length: 60 }),
     invoiceDueDays: smallint("invoice_due_days").notNull().default(14),
     invoiceFooter: text("invoice_footer"),
     defaultPaymentProfileId: uuid("default_payment_profile_id"),
     /** Phase 3: working minutes per work day, for capacity (360 = 6 h). */
     workMinutesPerDay: smallint("work_minutes_per_day").notNull().default(360),
     /** Dhaka day of the last automatic backup. */
-    backupTakenOn: date("backup_taken_on"),
+    backupTakenOn: day("backup_taken_on"),
     /** The starter project templates were added once (deleting them doesn't bring them back). */
     templatesSeeded: boolean("templates_seeded").notNull().default(false),
     /** Phase 4: when the background scheduler last ran (Settings shows it). */
-    tickedAt: timestamp("ticked_at", { withTimezone: true }),
+    tickedAt: ts("ticked_at"),
     /** Phase 4: the one Telegram chat the bot answers (set by /start <code>). */
-    telegramChatId: text("telegram_chat_id"),
+    telegramChatId: varchar("telegram_chat_id", { length: 32 }),
     /** Hash of the one-time /start code, and when it stops working. */
-    telegramLinkHash: text("telegram_link_hash"),
-    telegramLinkExpires: timestamp("telegram_link_expires", { withTimezone: true }),
+    telegramLinkHash: char("telegram_link_hash", { length: 64 }),
+    telegramLinkExpires: ts("telegram_link_expires"),
     /** Last Telegram update handled (so a retry or restart never runs a command twice). */
     telegramUpdateId: bigint("telegram_update_id", { mode: "number" }),
     /** Daily digest: "HH:mm" Dhaka, on these weekdays (0 = Sunday), plus days off when overdue. */
-    digestTime: text("digest_time").notNull().default("09:00"),
-    digestDays: smallint("digest_days")
-      .array()
-      .notNull()
-      .default(sql`'{0,1,2,3,4}'::smallint[]`),
+    digestTime: varchar("digest_time", { length: 5 }).notNull().default("09:00"),
+    digestDays: json("digest_days").$type<number[]>().notNull().default([0, 1, 2, 3, 4]),
     digestWhenOverdue: boolean("digest_when_overdue").notNull().default(true),
     /** The Dhaka day the digest last went out (claimed by compare-and-set). */
-    digestSentOn: date("digest_sent_on"),
+    digestSentOn: day("digest_sent_on"),
     /** Alert kinds sent to Telegram (src/lib/telegram.ts ALERT_KINDS). */
-    telegramAlerts: text("telegram_alerts")
-      .array()
+    telegramAlerts: json("telegram_alerts")
+      .$type<string[]>()
       .notNull()
-      .default(sql`'{urgent_tasks,deadlines,invoices,leads,timers,webhooks}'::text[]`),
+      .default(["urgent_tasks", "deadlines", "invoices", "leads", "timers", "webhooks"]),
     /** Hold alerts 22:00–08:00 for the morning digest. */
     telegramQuiet: boolean("telegram_quiet").notNull().default(true),
   },
-  (t) => [uniqueIndex("settings_owner_unique").on(t.ownerId), ownerPolicy("settings")],
-).enableRLS();
+  (t) => [uniqueIndex("settings_owner_unique").on(t.ownerId)],
+);
 
-export const leadSources = pgTable(
+export const leadSources = mysqlTable(
   "lead_sources",
   {
     ...baseColumns(),
-    name: text("name").notNull(),
-    sortOrder: integer("sort_order").notNull().default(0),
+    /** Unique per owner, case-insensitively (utf8mb4_unicode_ci). */
+    name: varchar("name", { length: 120 }).notNull(),
+    sortOrder: int("sort_order").notNull().default(0),
     active: boolean("active").notNull().default(true),
   },
-  (t) => [
-    uniqueIndex("lead_sources_owner_name_unique").on(t.ownerId, sql`lower(${t.name})`),
-    ownerPolicy("lead_sources"),
-  ],
-).enableRLS();
+  (t) => [uniqueIndex("lead_sources_owner_name_unique").on(t.ownerId, t.name)],
+);
 
-export const projectStatuses = pgTable(
+export const projectStatuses = mysqlTable(
   "project_statuses",
   {
     ...baseColumns(),
-    name: text("name").notNull(),
-    color: text("color").notNull().default("slate"),
-    sortOrder: integer("sort_order").notNull().default(0),
+    name: varchar("name", { length: 60 }).notNull(),
+    color: varchar("color", { length: 20 }).notNull().default("slate"),
+    sortOrder: int("sort_order").notNull().default(0),
     /** Closed statuses (Completed, Cancelled) don't count as active work. */
     isClosed: boolean("is_closed").notNull().default(false),
   },
-  (t) => [
-    uniqueIndex("project_statuses_owner_name_unique").on(t.ownerId, sql`lower(${t.name})`),
-    ownerPolicy("project_statuses"),
-  ],
-).enableRLS();
+  (t) => [uniqueIndex("project_statuses_owner_name_unique").on(t.ownerId, t.name)],
+);
 
 /* ------------------------------------------------------------------ */
 /* Clients                                                             */
 /* ------------------------------------------------------------------ */
 
-export const clients = pgTable(
+export const clients = mysqlTable(
   "clients",
   {
     ...baseColumns(),
-    name: text("name").notNull(),
-    company: text("company"),
-    website: text("website"),
-    email: text("email"),
+    name: varchar("name", { length: 200 }).notNull(),
+    company: varchar("company", { length: 200 }),
+    website: varchar("website", { length: 500 }),
+    email: varchar("email", { length: 254 }),
     /** E.164, e.g. +447700900123 */
-    phone: text("phone"),
+    phone: varchar("phone", { length: 40 }),
     /** ISO 3166-1 alpha-2 of the phone's country code, checked against `country`. */
     phoneCountry: char("phone_country", { length: 2 }),
     /** ISO 3166-1 alpha-2 */
     country: char("country", { length: 2 }),
     /** IANA timezone, e.g. Europe/London */
-    timezone: text("timezone"),
+    timezone: varchar("timezone", { length: 64 }),
     leadSourceId: uuid("lead_source_id").references(() => leadSources.id, {
       onDelete: "set null",
     }),
-    stage: clientStage("stage").notNull().default("new_lead"),
+    stage: mysqlEnum("stage", clientStage.enumValues).notNull().default("new_lead"),
     lostReason: text("lost_reason"),
     expectedValueMinor: minor("expected_value_minor"),
     expectedCurrency: currency("expected_currency"),
-    nextFollowUpAt: timestamp("next_follow_up_at", { withTimezone: true }),
-    tags: text("tags")
-      .array()
-      .notNull()
-      .default(sql`'{}'::text[]`),
+    nextFollowUpAt: ts("next_follow_up_at"),
+    tags: json("tags").$type<string[]>().notNull().default([]),
     /** Card order inside a pipeline column. */
-    sortOrder: integer("sort_order").notNull().default(0),
-    /** When the client last moved to Won / Lost (for "average time to close"). */
-    wonAt: timestamp("won_at", { withTimezone: true }),
-    lostAt: timestamp("lost_at", { withTimezone: true }),
-    /** Fake data from `pnpm db:seed`; removed by `pnpm db:unseed`. */
+    sortOrder: int("sort_order").notNull().default(0),
+    /** When the client last moved to Won / Lost (set by a trigger, for "average time to close"). */
+    wonAt: ts("won_at"),
+    lostAt: ts("lost_at"),
     /** The CSV import that made this row (Undo import removes exactly these). */
     importBatchId: uuid("import_batch_id"),
+    /** Fake data from `pnpm db:seed`; removed by `pnpm db:unseed`. */
     isDemo: boolean("is_demo").notNull().default(false),
   },
   (t) => [
     index("clients_owner_stage_idx").on(t.ownerId, t.stage),
     index("clients_follow_up_idx").on(t.ownerId, t.nextFollowUpAt),
-    index("clients_email_idx").on(t.ownerId, sql`lower(${t.email})`),
+    index("clients_email_idx").on(t.ownerId, t.email),
     check("clients_lost_reason_required", sql`${t.stage} <> 'lost' OR ${t.lostReason} IS NOT NULL`),
     check(
       "clients_expected_value_pair",
       sql`(${t.expectedValueMinor} IS NULL) = (${t.expectedCurrency} IS NULL)`,
     ),
-    ownerPolicy("clients"),
   ],
-).enableRLS();
+);
 
-export const clientNotes = pgTable(
+export const clientNotes = mysqlTable(
   "client_notes",
   {
     ...baseColumns(),
@@ -256,42 +247,41 @@ export const clientNotes = pgTable(
       .references(() => clients.id, { onDelete: "cascade" }),
     body: text("body").notNull(),
   },
-  (t) => [
-    index("client_notes_client_idx").on(t.clientId, t.createdAt),
-    ownerPolicy("client_notes"),
-  ],
-).enableRLS();
+  (t) => [index("client_notes_client_idx").on(t.clientId, t.createdAt)],
+);
 
 /* ------------------------------------------------------------------ */
 /* Projects and tasks                                                  */
 /* ------------------------------------------------------------------ */
 
-export const projects = pgTable(
+export const projects = mysqlTable(
   "projects",
   {
     ...baseColumns(),
     clientId: uuid("client_id")
       .notNull()
       .references(() => clients.id, { onDelete: "restrict" }),
-    title: text("title").notNull(),
-    serviceType: text("service_type"),
-    pricingType: pricingType("pricing_type").notNull().default("fixed"),
+    title: varchar("title", { length: 200 }).notNull(),
+    serviceType: varchar("service_type", { length: 100 }),
+    pricingType: mysqlEnum("pricing_type", pricingType.enumValues).notNull().default("fixed"),
     valueMinor: minor("value_minor"),
     currency: currency("currency").notNull().default("USD"),
     hourlyRateMinor: minor("hourly_rate_minor"),
     statusId: uuid("status_id").references(() => projectStatuses.id, { onDelete: "set null" }),
-    paymentStatus: paymentStatus("payment_status").notNull().default("unpaid"),
-    startDate: date("start_date"),
-    deadline: date("deadline"),
-    paymentDueDate: date("payment_due_date"),
-    revisionsIncluded: integer("revisions_included").notNull().default(0),
+    paymentStatus: mysqlEnum("payment_status", paymentStatus.enumValues)
+      .notNull()
+      .default("unpaid"),
+    startDate: day("start_date"),
+    deadline: day("deadline"),
+    paymentDueDate: day("payment_due_date"),
+    revisionsIncluded: int("revisions_included").notNull().default(0),
     /** Price of one revision past the included ones, in the project's currency. */
     extraRevisionPriceMinor: minor("extra_revision_price_minor"),
     description: text("description"),
-    /** Where the work came through (Upwork, Fiverr, Direct…); drives fee calculation in Phase 2. */
-    sourcePlatform: text("source_platform"),
+    /** Where the work came through (Upwork, Fiverr, Direct…); drives fee calculation. */
+    sourcePlatform: varchar("source_platform", { length: 60 }),
     /** Card order inside a status column. */
-    sortOrder: integer("sort_order").notNull().default(0),
+    sortOrder: int("sort_order").notNull().default(0),
     /** The CSV import that made this row (Undo import removes exactly these). */
     importBatchId: uuid("import_batch_id"),
     isDemo: boolean("is_demo").notNull().default(false),
@@ -301,56 +291,56 @@ export const projects = pgTable(
     index("projects_client_idx").on(t.clientId),
     index("projects_deadline_idx").on(t.ownerId, t.deadline),
     check("projects_revisions_nonnegative", sql`${t.revisionsIncluded} >= 0`),
-    ownerPolicy("projects"),
   ],
-).enableRLS();
+);
 
-export const tasks = pgTable(
+export const tasks = mysqlTable(
   "tasks",
   {
     ...baseColumns(),
     /** Null for personal tasks. */
     projectId: uuid("project_id").references(() => projects.id, { onDelete: "cascade" }),
-    title: text("title").notNull(),
-    priority: taskPriority("priority").notNull().default("medium"),
-    dueAt: timestamp("due_at", { withTimezone: true }),
-    status: taskStatus("status").notNull().default("todo"),
-    sortOrder: integer("sort_order").notNull().default(0),
+    title: varchar("title", { length: 255 }).notNull(),
+    priority: mysqlEnum("priority", taskPriority.enumValues).notNull().default("medium"),
+    dueAt: ts("due_at"),
+    status: mysqlEnum("status", taskStatus.enumValues).notNull().default("todo"),
+    sortOrder: int("sort_order").notNull().default(0),
     isRecurring: boolean("is_recurring").notNull().default(false),
     /** RFC 5545 RRULE, e.g. FREQ=WEEKLY;BYDAY=SU */
-    recurrenceRule: text("recurrence_rule"),
-    completedAt: timestamp("completed_at", { withTimezone: true }),
+    recurrenceRule: varchar("recurrence_rule", { length: 200 }),
+    completedAt: ts("completed_at"),
     /** Pinned to My Day for this Dhaka date (YYYY-MM-DD). */
-    myDayOn: date("my_day_on"),
+    myDayOn: day("my_day_on"),
     isDemo: boolean("is_demo").notNull().default(false),
   },
   (t) => [
     index("tasks_owner_due_idx").on(t.ownerId, t.dueAt),
     index("tasks_project_idx").on(t.projectId, t.sortOrder),
     check("tasks_recurrence_rule", sql`NOT ${t.isRecurring} OR ${t.recurrenceRule} IS NOT NULL`),
-    ownerPolicy("tasks"),
   ],
-).enableRLS();
+);
 
-export const checklistItems = pgTable(
+export const checklistItems = mysqlTable(
   "checklist_items",
   {
     ...baseColumns(),
     projectId: uuid("project_id").references(() => projects.id, { onDelete: "cascade" }),
     taskId: uuid("task_id").references(() => tasks.id, { onDelete: "cascade" }),
-    text: text("text").notNull(),
+    text: varchar("text", { length: 500 }).notNull(),
     done: boolean("done").notNull().default(false),
-    sortOrder: integer("sort_order").notNull().default(0),
+    sortOrder: int("sort_order").notNull().default(0),
   },
   (t) => [
-    check("checklist_items_one_parent", sql`num_nonnulls(${t.projectId}, ${t.taskId}) = 1`),
+    check(
+      "checklist_items_one_parent",
+      sql`(${t.projectId} IS NOT NULL) + (${t.taskId} IS NOT NULL) = 1`,
+    ),
     index("checklist_items_project_idx").on(t.projectId),
     index("checklist_items_task_idx").on(t.taskId),
-    ownerPolicy("checklist_items"),
   ],
-).enableRLS();
+);
 
-export const projectUpdates = pgTable(
+export const projectUpdates = mysqlTable(
   "project_updates",
   {
     ...baseColumns(),
@@ -358,137 +348,128 @@ export const projectUpdates = pgTable(
       .notNull()
       .references(() => projects.id, { onDelete: "cascade" }),
     body: text("body").notNull(),
-    type: projectUpdateType("type").notNull().default("update"),
+    type: mysqlEnum("type", projectUpdateType.enumValues).notNull().default("update"),
   },
-  (t) => [
-    index("project_updates_project_idx").on(t.projectId, t.createdAt),
-    ownerPolicy("project_updates"),
-  ],
-).enableRLS();
+  (t) => [index("project_updates_project_idx").on(t.projectId, t.createdAt)],
+);
 
-export const attachments = pgTable(
+export const attachments = mysqlTable(
   "attachments",
   {
     ...baseColumns(),
     projectId: uuid("project_id").references(() => projects.id, { onDelete: "cascade" }),
     clientId: uuid("client_id").references(() => clients.id, { onDelete: "cascade" }),
-    label: text("label").notNull(),
-    url: text("url").notNull(),
+    label: varchar("label", { length: 200 }).notNull(),
+    url: varchar("url", { length: 1000 }).notNull(),
   },
   (t) => [
-    check("attachments_one_parent", sql`num_nonnulls(${t.projectId}, ${t.clientId}) = 1`),
-    ownerPolicy("attachments"),
+    check(
+      "attachments_one_parent",
+      sql`(${t.projectId} IS NOT NULL) + (${t.clientId} IS NOT NULL) = 1`,
+    ),
   ],
-).enableRLS();
+);
 
 /* ------------------------------------------------------------------ */
 /* Notifications and activity                                          */
 /* ------------------------------------------------------------------ */
 
-export const notifications = pgTable(
+export const notifications = mysqlTable(
   "notifications",
   {
     ...baseColumns(),
-    type: text("type").notNull(),
-    title: text("title").notNull(),
+    type: varchar("type", { length: 40 }).notNull(),
+    title: varchar("title", { length: 500 }).notNull(),
     body: text("body"),
-    link: text("link"),
-    entityType: text("entity_type"),
+    link: varchar("link", { length: 500 }),
+    entityType: varchar("entity_type", { length: 40 }),
     entityId: uuid("entity_id"),
-    readAt: timestamp("read_at", { withTimezone: true }),
+    readAt: ts("read_at"),
     /** e.g. "task_due_today:<task id>:2026-12-17", so a reminder is created only once. */
-    dedupeKey: text("dedupe_key"),
+    dedupeKey: varchar("dedupe_key", { length: 255 }),
   },
   (t) => [
     uniqueIndex("notifications_dedupe_unique").on(t.ownerId, t.dedupeKey),
     index("notifications_unread_idx").on(t.ownerId, t.readAt, t.createdAt),
-    ownerPolicy("notifications"),
   ],
-).enableRLS();
+);
 
-export const activityLog = pgTable(
+export const activityLog = mysqlTable(
   "activity_log",
   {
     ...baseColumns(),
-    entityType: text("entity_type").notNull(),
+    entityType: varchar("entity_type", { length: 40 }).notNull(),
     entityId: uuid("entity_id").notNull(),
     /** created, updated, deleted, restored, stage_changed, status_changed… */
-    action: text("action").notNull(),
+    action: varchar("action", { length: 40 }).notNull(),
     field: text("field"),
-    before: jsonb("before"),
-    after: jsonb("after"),
+    before: json("before"),
+    after: json("after"),
     /** Human-readable line: "Client A: Opportunity → New lead" */
     summary: text("summary").notNull(),
     /** Where a change came from when not the app itself: "API: n8n", "Telegram", "Lead inbox: …". */
-    source: text("source"),
+    source: varchar("source", { length: 200 }),
   },
   (t) => [
     index("activity_log_entity_idx").on(t.entityType, t.entityId, t.createdAt),
     index("activity_log_owner_recent_idx").on(t.ownerId, t.createdAt),
-    ownerPolicy("activity_log"),
   ],
-).enableRLS();
+);
 
 /* ------------------------------------------------------------------ */
 /* Money (Phase 2)                                                     */
 /* ------------------------------------------------------------------ */
 
 /** Daily exchange-rate cache: units of `quote` per 1 `base` on `day`. */
-export const fxRates = pgTable(
+export const fxRates = mysqlTable(
   "fx_rates",
   {
     ...baseColumns(),
-    day: date("day").notNull(),
+    day: day("day").notNull(),
     base: currency("base").notNull(),
     quote: currency("quote").notNull(),
     rate: rate("rate").notNull(),
-    source: text("source").notNull(),
+    source: varchar("source", { length: 60 }).notNull(),
   },
   (t) => [
     uniqueIndex("fx_rates_unique").on(t.ownerId, t.day, t.base, t.quote),
     check("fx_rates_positive", sql`${t.rate} > 0`),
-    ownerPolicy("fx_rates"),
   ],
-).enableRLS();
+);
 
 /** Upwork 10%, Payoneer 2%…: editable, because platforms change fees. */
-export const feeProfiles = pgTable(
+export const feeProfiles = mysqlTable(
   "fee_profiles",
   {
     ...baseColumns(),
-    name: text("name").notNull(),
-    kind: feeKind("kind").notNull(),
+    name: varchar("name", { length: 60 }).notNull(),
+    kind: mysqlEnum("kind", feeKind.enumValues).notNull(),
     /** Basis points: 10% = 1000, 0.5% = 50. */
-    percentBp: integer("percent_bp").notNull().default(0),
+    percentBp: int("percent_bp").notNull().default(0),
     /** Fixed part, in the payment's currency. */
     fixedMinor: minor("fixed_minor")
       .notNull()
       .default(sql`0`),
-    sortOrder: integer("sort_order").notNull().default(0),
+    sortOrder: int("sort_order").notNull().default(0),
     active: boolean("active").notNull().default(true),
   },
   (t) => [
-    uniqueIndex("fee_profiles_owner_name_unique").on(t.ownerId, t.kind, sql`lower(${t.name})`),
+    uniqueIndex("fee_profiles_owner_name_unique").on(t.ownerId, t.kind, t.name),
     check("fee_profiles_percent_range", sql`${t.percentBp} BETWEEN 0 AND 10000`),
     check("fee_profiles_fixed_nonnegative", sql`${t.fixedMinor} >= 0`),
-    ownerPolicy("fee_profiles"),
   ],
-).enableRLS();
+);
 
 /** Payment instructions printed on invoices: "Payoneer (USD)", "Wise (GBP)", "Bank (BDT)". */
-export const paymentProfiles = pgTable(
-  "payment_profiles",
-  {
-    ...baseColumns(),
-    name: text("name").notNull(),
-    instructions: text("instructions").notNull(),
-    sortOrder: integer("sort_order").notNull().default(0),
-    active: boolean("active").notNull().default(true),
-  },
-  () => [ownerPolicy("payment_profiles")],
-).enableRLS();
+export const paymentProfiles = mysqlTable("payment_profiles", {
+  ...baseColumns(),
+  name: varchar("name", { length: 60 }).notNull(),
+  instructions: text("instructions").notNull(),
+  sortOrder: int("sort_order").notNull().default(0),
+  active: boolean("active").notNull().default(true),
+});
 
-export const retainers = pgTable(
+export const retainers = mysqlTable(
   "retainers",
   {
     ...baseColumns(),
@@ -496,13 +477,13 @@ export const retainers = pgTable(
       .notNull()
       .references(() => clients.id, { onDelete: "cascade" }),
     projectId: uuid("project_id").references(() => projects.id, { onDelete: "set null" }),
-    description: text("description").notNull(),
+    description: varchar("description", { length: 500 }).notNull(),
     amountMinor: minor("amount_minor").notNull(),
     currency: currency("currency").notNull(),
     /** 1–28 so every month has the day. */
     dayOfMonth: smallint("day_of_month").notNull(),
     /** Next date a draft invoice is due to be created (Dhaka date). */
-    nextOn: date("next_on").notNull(),
+    nextOn: day("next_on").notNull(),
     active: boolean("active").notNull().default(true),
     paymentProfileId: uuid("payment_profile_id").references(() => paymentProfiles.id, {
       onDelete: "set null",
@@ -513,41 +494,37 @@ export const retainers = pgTable(
     index("retainers_owner_next_idx").on(t.ownerId, t.nextOn),
     check("retainers_day_range", sql`${t.dayOfMonth} BETWEEN 1 AND 28`),
     check("retainers_amount_positive", sql`${t.amountMinor} > 0`),
-    ownerPolicy("retainers"),
   ],
-).enableRLS();
+);
 
 /** Next invoice number per year: PIX-2027-001. One row per (owner, year), locked while numbering. */
-export const invoiceCounters = pgTable(
+export const invoiceCounters = mysqlTable(
   "invoice_counters",
   {
     ...baseColumns(),
     year: smallint("year").notNull(),
-    last: integer("last").notNull().default(0),
+    last: int("last").notNull().default(0),
   },
-  (t) => [
-    uniqueIndex("invoice_counters_unique").on(t.ownerId, t.year),
-    ownerPolicy("invoice_counters"),
-  ],
-).enableRLS();
+  (t) => [uniqueIndex("invoice_counters_unique").on(t.ownerId, t.year)],
+);
 
-export const invoices = pgTable(
+export const invoices = mysqlTable(
   "invoices",
   {
     ...baseColumns(),
     /** PIX-2027-001; drafts get their number when created, so the PDF never changes later. */
-    number: text("number").notNull(),
+    number: varchar("number", { length: 40 }).notNull(),
     clientId: uuid("client_id")
       .notNull()
       .references(() => clients.id, { onDelete: "cascade" }),
     retainerId: uuid("retainer_id").references(() => retainers.id, { onDelete: "set null" }),
     currency: currency("currency").notNull(),
     /** Stored status. "Overdue" is worked out from due_date, never stored. */
-    status: invoiceStatus("status").notNull().default("draft"),
-    issueDate: date("issue_date").notNull(),
-    dueDate: date("due_date").notNull(),
-    taxLabel: text("tax_label"),
-    taxBp: integer("tax_bp").notNull().default(0),
+    status: mysqlEnum("status", invoiceStatus.enumValues).notNull().default("draft"),
+    issueDate: day("issue_date").notNull(),
+    dueDate: day("due_date").notNull(),
+    taxLabel: varchar("tax_label", { length: 60 }),
+    taxBp: int("tax_bp").notNull().default(0),
     subtotalMinor: minor("subtotal_minor").notNull(),
     taxMinor: minor("tax_minor").notNull(),
     totalMinor: minor("total_minor").notNull(),
@@ -562,7 +539,7 @@ export const invoices = pgTable(
       onDelete: "set null",
     }),
     notes: text("notes"),
-    sentAt: timestamp("sent_at", { withTimezone: true }),
+    sentAt: ts("sent_at"),
     isDemo: boolean("is_demo").notNull().default(false),
   },
   (t) => [
@@ -571,11 +548,10 @@ export const invoices = pgTable(
     index("invoices_client_idx").on(t.clientId),
     check("invoices_tax_range", sql`${t.taxBp} BETWEEN 0 AND 10000`),
     check("invoices_total", sql`${t.totalMinor} = ${t.subtotalMinor} + ${t.taxMinor}`),
-    ownerPolicy("invoices"),
   ],
-).enableRLS();
+);
 
-export const invoiceItems = pgTable(
+export const invoiceItems = mysqlTable(
   "invoice_items",
   {
     ...baseColumns(),
@@ -583,21 +559,20 @@ export const invoiceItems = pgTable(
       .notNull()
       .references(() => invoices.id, { onDelete: "cascade" }),
     projectId: uuid("project_id").references(() => projects.id, { onDelete: "set null" }),
-    description: text("description").notNull(),
-    /** Thousandths: 1000 = 1, 1500 = 1.5 (hours, later). */
-    qtyMilli: integer("qty_milli").notNull().default(1000),
+    description: varchar("description", { length: 500 }).notNull(),
+    /** Thousandths: 1000 = 1, 1500 = 1.5. */
+    qtyMilli: int("qty_milli").notNull().default(1000),
     unitMinor: minor("unit_minor").notNull(),
     amountMinor: minor("amount_minor").notNull(),
-    sortOrder: integer("sort_order").notNull().default(0),
+    sortOrder: int("sort_order").notNull().default(0),
   },
   (t) => [
     index("invoice_items_invoice_idx").on(t.invoiceId, t.sortOrder),
     check("invoice_items_qty_positive", sql`${t.qtyMilli} > 0`),
-    ownerPolicy("invoice_items"),
   ],
-).enableRLS();
+);
 
-export const payments = pgTable(
+export const payments = mysqlTable(
   "payments",
   {
     ...baseColumns(),
@@ -606,7 +581,7 @@ export const payments = pgTable(
       .references(() => clients.id, { onDelete: "cascade" }),
     projectId: uuid("project_id").references(() => projects.id, { onDelete: "set null" }),
     invoiceId: uuid("invoice_id").references(() => invoices.id, { onDelete: "set null" }),
-    receivedOn: date("received_on").notNull(),
+    receivedOn: day("received_on").notNull(),
     currency: currency("currency").notNull(),
     grossMinor: minor("gross_minor").notNull(),
     platformFeeMinor: minor("platform_fee_minor")
@@ -631,7 +606,7 @@ export const payments = pgTable(
     netBdtMinor: minor("net_bdt_minor").notNull(),
     grossReportingMinor: minor("gross_reporting_minor").notNull(),
     netReportingMinor: minor("net_reporting_minor").notNull(),
-    method: text("method"),
+    method: varchar("method", { length: 60 }),
     note: text("note"),
     /** The CSV import that made this row (Undo import removes exactly these). */
     importBatchId: uuid("import_batch_id"),
@@ -646,19 +621,18 @@ export const payments = pgTable(
       "payments_net",
       sql`${t.netMinor} = ${t.grossMinor} - ${t.platformFeeMinor} - ${t.withdrawalFeeMinor} AND ${t.netMinor} >= 0`,
     ),
-    ownerPolicy("payments"),
   ],
-).enableRLS();
+);
 
-export const expenses = pgTable(
+export const expenses = mysqlTable(
   "expenses",
   {
     ...baseColumns(),
     clientId: uuid("client_id").references(() => clients.id, { onDelete: "cascade" }),
     projectId: uuid("project_id").references(() => projects.id, { onDelete: "set null" }),
-    description: text("description").notNull(),
-    category: expenseCategory("category").notNull().default("other"),
-    spentOn: date("spent_on").notNull(),
+    description: varchar("description", { length: 500 }).notNull(),
+    category: mysqlEnum("category", expenseCategory.enumValues).notNull().default("other"),
+    spentOn: day("spent_on").notNull(),
     amountMinor: minor("amount_minor").notNull(),
     currency: currency("currency").notNull(),
     rateToBdt: rate("rate_to_bdt").notNull(),
@@ -669,7 +643,7 @@ export const expenses = pgTable(
     amountReportingMinor: minor("amount_reporting_minor").notNull(),
     /** A monthly expense: on next_on, a copy is logged and next_on moves a month on. */
     repeatsMonthly: boolean("repeats_monthly").notNull().default(false),
-    nextOn: date("next_on"),
+    nextOn: day("next_on"),
     /** The repeating expense this entry was copied from. */
     repeatOfId: uuid("repeat_of_id"),
     note: text("note"),
@@ -680,26 +654,25 @@ export const expenses = pgTable(
     index("expenses_client_idx").on(t.clientId),
     check("expenses_amount_positive", sql`${t.amountMinor} > 0`),
     check("expenses_repeat_next", sql`NOT ${t.repeatsMonthly} OR ${t.nextOn} IS NOT NULL`),
-    ownerPolicy("expenses"),
   ],
-).enableRLS();
+);
 
 /* ------------------------------------------------------------------ */
 /* Delivery (Phase 3)                                                  */
 /* ------------------------------------------------------------------ */
 
-export const timeEntries = pgTable(
+export const timeEntries = mysqlTable(
   "time_entries",
   {
     ...baseColumns(),
     /** Null for time on personal tasks or general admin. */
     projectId: uuid("project_id").references(() => projects.id, { onDelete: "cascade" }),
     taskId: uuid("task_id").references(() => tasks.id, { onDelete: "set null" }),
-    startedAt: timestamp("started_at", { withTimezone: true }).notNull(),
+    startedAt: ts("started_at").notNull(),
     /** Null while the timer runs. */
-    endedAt: timestamp("ended_at", { withTimezone: true }),
+    endedAt: ts("ended_at"),
     /** Whole seconds, set when the entry ends. */
-    seconds: integer("seconds"),
+    seconds: int("seconds"),
     note: text("note"),
     billable: boolean("billable").notNull().default(true),
     /** The invoice line this time was billed on; null = not billed yet. */
@@ -707,32 +680,37 @@ export const timeEntries = pgTable(
       onDelete: "set null",
     }),
     isDemo: boolean("is_demo").notNull().default(false),
+    /**
+     * 1 while this is the running timer (no end, not in Trash), else NULL. The unique index on
+     * (owner_id, is_running) allows one running timer per owner: NULLs never clash. (MySQL has no
+     * partial indexes, and MariaDB won't index a text expression here, hence a number.)
+     */
+    isRunning: tinyint("is_running").generatedAlwaysAs(
+      sql`(if(ended_at is null and deleted_at is null, 1, null))`,
+      { mode: "stored" },
+    ),
   },
   (t) => [
     index("time_entries_owner_started_idx").on(t.ownerId, t.startedAt),
     index("time_entries_project_idx").on(t.projectId),
     index("time_entries_invoice_item_idx").on(t.invoiceItemId),
-    /** At most one running timer. */
-    uniqueIndex("time_entries_one_running")
-      .on(t.ownerId)
-      .where(sql`${t.endedAt} IS NULL AND ${t.deletedAt} IS NULL`),
+    uniqueIndex("time_entries_one_running").on(t.ownerId, t.isRunning),
     check(
       "time_entries_end",
       sql`(${t.endedAt} IS NULL AND ${t.seconds} IS NULL) OR (${t.endedAt} >= ${t.startedAt} AND ${t.seconds} >= 0)`,
     ),
-    ownerPolicy("time_entries"),
   ],
-).enableRLS();
+);
 
-export const revisions = pgTable(
+export const revisions = mysqlTable(
   "revisions",
   {
     ...baseColumns(),
     projectId: uuid("project_id")
       .notNull()
       .references(() => projects.id, { onDelete: "cascade" }),
-    requestedOn: date("requested_on").notNull(),
-    description: text("description").notNull(),
+    requestedOn: day("requested_on").notNull(),
+    description: varchar("description", { length: 1000 }).notNull(),
     /** Off for fixes of your own mistakes: they don't use up an included revision. */
     countsAgainstIncluded: boolean("counts_against_included").notNull().default(true),
     invoiceItemId: uuid("invoice_item_id").references(() => invoiceItems.id, {
@@ -740,150 +718,138 @@ export const revisions = pgTable(
     }),
     isDemo: boolean("is_demo").notNull().default(false),
   },
-  (t) => [index("revisions_project_idx").on(t.projectId, t.requestedOn), ownerPolicy("revisions")],
-).enableRLS();
+  (t) => [index("revisions_project_idx").on(t.projectId, t.requestedOn)],
+);
 
-export const projectTemplates = pgTable(
+export const projectTemplates = mysqlTable(
   "project_templates",
   {
     ...baseColumns(),
-    name: text("name").notNull(),
-    serviceType: text("service_type"),
-    pricingType: pricingType("pricing_type").notNull().default("fixed"),
+    name: varchar("name", { length: 120 }).notNull(),
+    serviceType: varchar("service_type", { length: 100 }),
+    pricingType: mysqlEnum("pricing_type", pricingType.enumValues).notNull().default("fixed"),
     valueMinor: minor("value_minor"),
     currency: currency("currency").notNull().default("USD"),
     hourlyRateMinor: minor("hourly_rate_minor"),
-    revisionsIncluded: integer("revisions_included").notNull().default(0),
+    revisionsIncluded: int("revisions_included").notNull().default(0),
     extraRevisionPriceMinor: minor("extra_revision_price_minor"),
     description: text("description"),
     /** [{ title, priority, dueAfterDays }], validated by Zod (src/lib/validation/templates.ts). */
-    tasks: jsonb("tasks")
-      .notNull()
-      .default(sql`'[]'::jsonb`),
+    tasks: json("tasks").notNull().default([]),
     /** Project checklist lines. */
-    checklist: jsonb("checklist")
-      .notNull()
-      .default(sql`'[]'::jsonb`),
+    checklist: json("checklist").notNull().default([]),
   },
-  (t) => [index("project_templates_owner_idx").on(t.ownerId), ownerPolicy("project_templates")],
-).enableRLS();
+  (t) => [index("project_templates_owner_idx").on(t.ownerId)],
+);
 
-export const vaultEntries = pgTable(
+export const vaultEntries = mysqlTable(
   "vault_entries",
   {
     ...baseColumns(),
     clientId: uuid("client_id")
       .notNull()
       .references(() => clients.id, { onDelete: "cascade" }),
-    platform: text("platform").notNull(),
+    platform: varchar("platform", { length: 40 }).notNull(),
     /** Account / container / property ID. Not secret. */
-    accountRef: text("account_ref"),
-    accessLevel: text("access_level"),
-    grantedOn: date("granted_on"),
-    revokedOn: date("revoked_on"),
-    /** AES-256-GCM, "v1.<nonce>.<ciphertext+tag>" in base64url (src/server/vault-crypto.ts). */
+    accountRef: varchar("account_ref", { length: 200 }),
+    accessLevel: varchar("access_level", { length: 100 }),
+    grantedOn: day("granted_on"),
+    revokedOn: day("revoked_on"),
+    /** AES-256-GCM, "v1.<nonce>.<ciphertext+tag>" in base64url (src/lib/vault-crypto.ts). */
     secretCipher: text("secret_cipher"),
     notesCipher: text("notes_cipher"),
     /** A short label for the secret, e.g. "API key" (not secret). */
-    secretLabel: text("secret_label"),
+    secretLabel: varchar("secret_label", { length: 100 }),
     isDemo: boolean("is_demo").notNull().default(false),
   },
-  (t) => [index("vault_entries_client_idx").on(t.clientId), ownerPolicy("vault_entries")],
-).enableRLS();
+  (t) => [index("vault_entries_client_idx").on(t.clientId)],
+);
 
-export const backups = pgTable(
+export const backups = mysqlTable(
   "backups",
   {
     ...baseColumns(),
     /** auto (daily) or manual. */
-    kind: text("kind").notNull(),
-    /** Path in the private "backups" Storage bucket. */
-    path: text("path").notNull(),
-    sizeBytes: integer("size_bytes").notNull(),
-    rowCounts: jsonb("row_counts").notNull(),
+    kind: varchar("kind", { length: 16 }).notNull(),
+    /** Where the file is kept. */
+    path: varchar("path", { length: 500 }).notNull(),
+    sizeBytes: int("size_bytes").notNull(),
+    rowCounts: json("row_counts").$type<Record<string, number>>().notNull(),
   },
-  (t) => [index("backups_owner_idx").on(t.ownerId, t.createdAt), ownerPolicy("backups")],
-).enableRLS();
+  (t) => [index("backups_owner_idx").on(t.ownerId, t.createdAt)],
+);
 
 /* ------------------------------------------------------------------ */
 /* Automation (Phase 4)                                                */
 /* ------------------------------------------------------------------ */
 
 /** Personal API keys. Only a SHA-256 hash is stored; the key is shown once when created. */
-export const apiKeys = pgTable(
+export const apiKeys = mysqlTable(
   "api_keys",
   {
     ...baseColumns(),
-    name: text("name").notNull(),
+    name: varchar("name", { length: 60 }).notNull(),
     /** The key's first characters ("pdk_AbCd1234"), to tell keys apart. Not secret. */
-    prefix: text("prefix").notNull(),
+    prefix: varchar("prefix", { length: 16 }).notNull(),
     /** Hex SHA-256 of the whole key. */
-    hash: text("hash").notNull(),
+    hash: char("hash", { length: 64 }).notNull(),
     /** "<resource>:<read|write>", e.g. "tasks:write". Write includes read. */
-    scopes: text("scopes")
-      .array()
-      .notNull()
-      .default(sql`'{}'::text[]`),
-    expiresAt: timestamp("expires_at", { withTimezone: true }),
-    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
-    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    scopes: json("scopes").$type<string[]>().notNull().default([]),
+    expiresAt: ts("expires_at"),
+    lastUsedAt: ts("last_used_at"),
+    revokedAt: ts("revoked_at"),
   },
   (t) => [
     uniqueIndex("api_keys_hash_idx").on(t.hash),
     index("api_keys_owner_idx").on(t.ownerId, t.createdAt),
-    ownerPolicy("api_keys"),
   ],
-).enableRLS();
+);
 
 /** Where PixDesk sends events. The signing secret is encrypted like vault secrets. */
-export const webhookEndpoints = pgTable(
+export const webhookEndpoints = mysqlTable(
   "webhook_endpoints",
   {
     ...baseColumns(),
-    name: text("name").notNull(),
-    url: text("url").notNull(),
+    name: varchar("name", { length: 80 }).notNull(),
+    url: varchar("url", { length: 500 }).notNull(),
     /** Event types, e.g. ["payment.received"]. */
-    events: text("events")
-      .array()
-      .notNull()
-      .default(sql`'{}'::text[]`),
+    events: json("events").$type<string[]>().notNull().default([]),
     /** "v<version>.<nonce>.<ct>" with AAD "<endpoint id>:webhook_secret". */
     secretCipher: text("secret_cipher").notNull(),
     active: boolean("active").notNull().default(true),
     /** First failure since the last success; cleared on success. */
-    failingSince: timestamp("failing_since", { withTimezone: true }),
-    lastSuccessAt: timestamp("last_success_at", { withTimezone: true }),
+    failingSince: ts("failing_since"),
+    lastSuccessAt: ts("last_success_at"),
   },
-  (t) => [index("webhook_endpoints_owner_idx").on(t.ownerId), ownerPolicy("webhook_endpoints")],
-).enableRLS();
+  (t) => [index("webhook_endpoints_owner_idx").on(t.ownerId)],
+);
 
 /**
  * Outbox: one row per event, written in the same transaction as the change (see logActivity).
  * The dispatcher freezes the object into `data` and makes one delivery per subscribed endpoint.
  */
-export const webhookEvents = pgTable(
+export const webhookEvents = mysqlTable(
   "webhook_events",
   {
     ...baseColumns(),
-    type: text("type").notNull(),
-    entityType: text("entity_type").notNull(),
+    type: varchar("type", { length: 60 }).notNull(),
+    entityType: varchar("entity_type", { length: 40 }).notNull(),
     entityId: uuid("entity_id").notNull(),
-    previous: jsonb("previous"),
-    data: jsonb("data"),
+    previous: json("previous"),
+    data: json("data"),
     /** For events that must fire once (task.overdue:<task>:<due>). */
-    dedupeKey: text("dedupe_key"),
-    fannedOutAt: timestamp("fanned_out_at", { withTimezone: true }),
+    dedupeKey: varchar("dedupe_key", { length: 255 }),
+    fannedOutAt: ts("fanned_out_at"),
     /** A dispatcher is working on it until then (if it dies, another picks it up after). */
-    claimedUntil: timestamp("claimed_until", { withTimezone: true }),
+    claimedUntil: ts("claimed_until"),
   },
   (t) => [
     index("webhook_events_pending_idx").on(t.fannedOutAt, t.createdAt),
     uniqueIndex("webhook_events_dedupe_unique").on(t.ownerId, t.dedupeKey),
-    ownerPolicy("webhook_events"),
   ],
-).enableRLS();
+);
 
-export const webhookDeliveries = pgTable(
+export const webhookDeliveries = mysqlTable(
   "webhook_deliveries",
   {
     ...baseColumns(),
@@ -892,55 +858,53 @@ export const webhookDeliveries = pgTable(
       .references(() => webhookEndpoints.id, { onDelete: "cascade" }),
     /** Null for test pings. */
     eventId: uuid("event_id").references(() => webhookEvents.id, { onDelete: "cascade" }),
-    type: text("type").notNull(),
+    type: varchar("type", { length: 60 }).notNull(),
     /** pending, delivered or failed. */
-    status: text("status").notNull().default("pending"),
-    attempts: integer("attempts").notNull().default(0),
-    nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }).notNull().defaultNow(),
-    lastStatus: integer("last_status"),
-    lastError: text("last_error"),
-    deliveredAt: timestamp("delivered_at", { withTimezone: true }),
+    status: varchar("status", { length: 16 }).notNull().default("pending"),
+    attempts: int("attempts").notNull().default(0),
+    nextAttemptAt: ts("next_attempt_at").notNull().default(now),
+    lastStatus: int("last_status"),
+    lastError: varchar("last_error", { length: 500 }),
+    deliveredAt: ts("delivered_at"),
   },
   (t) => [
     uniqueIndex("webhook_deliveries_endpoint_event_unique").on(t.endpointId, t.eventId),
     index("webhook_deliveries_due_idx").on(t.status, t.nextAttemptAt),
     index("webhook_deliveries_endpoint_idx").on(t.endpointId, t.createdAt),
     check("webhook_deliveries_status", sql`${t.status} in ('pending', 'delivered', 'failed')`),
-    ownerPolicy("webhook_deliveries"),
   ],
-).enableRLS();
+);
 
 /**
  * Secret links that need no sign-in: a lead inbox (website form, Calendly, n8n post new leads
  * to it) or the calendar feed. Only a hash of the token is stored; the link is shown once.
  */
-export const inboundLinks = pgTable(
+export const inboundLinks = mysqlTable(
   "inbound_links",
   {
     ...baseColumns(),
     /** "lead" or "calendar". */
-    purpose: text("purpose").notNull(),
-    name: text("name").notNull(),
+    purpose: varchar("purpose", { length: 16 }).notNull(),
+    name: varchar("name", { length: 80 }).notNull(),
     /** First characters of the token, to tell links apart. Not secret. */
-    prefix: text("prefix").notNull(),
+    prefix: varchar("prefix", { length: 16 }).notNull(),
     /** Hex SHA-256 of the token. */
-    tokenHash: text("token_hash").notNull(),
+    tokenHash: char("token_hash", { length: 64 }).notNull(),
     /** Lead links: the lead source new clients get (unless the post names one). */
     leadSourceId: uuid("lead_source_id").references(() => leadSources.id, {
       onDelete: "set null",
     }),
-    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+    lastUsedAt: ts("last_used_at"),
   },
   (t) => [
     uniqueIndex("inbound_links_token_idx").on(t.tokenHash),
     index("inbound_links_owner_idx").on(t.ownerId, t.purpose),
     check("inbound_links_purpose", sql`${t.purpose} in ('lead', 'calendar')`),
-    ownerPolicy("inbound_links"),
   ],
-).enableRLS();
+);
 
 /** Bell reminders already sent to Telegram (or held for quiet hours): each is sent once. */
-export const telegramAlerts = pgTable(
+export const telegramAlerts = mysqlTable(
   "telegram_alerts",
   {
     ...baseColumns(),
@@ -951,42 +915,33 @@ export const telegramAlerts = pgTable(
     /** Quiet hours: not sent, left for the digest. */
     held: boolean("held").notNull().default(false),
   },
-  (t) => [
-    uniqueIndex("telegram_alerts_notification_unique").on(t.notificationId),
-    ownerPolicy("telegram_alerts"),
-  ],
-).enableRLS();
+  (t) => [uniqueIndex("telegram_alerts_notification_unique").on(t.notificationId)],
+);
 
 /** A Telegram action waiting for a button tap (e.g. /paid's Confirm). Expires after an hour. */
-export const telegramPending = pgTable(
+export const telegramPending = mysqlTable(
   "telegram_pending",
   {
     ...baseColumns(),
-    kind: text("kind").notNull(),
-    payload: jsonb("payload").notNull(),
-    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
-    doneAt: timestamp("done_at", { withTimezone: true }),
+    kind: varchar("kind", { length: 20 }).notNull(),
+    payload: json("payload").notNull(),
+    expiresAt: ts("expires_at").notNull(),
+    doneAt: ts("done_at"),
   },
-  (t) => [
-    index("telegram_pending_owner_idx").on(t.ownerId, t.createdAt),
-    ownerPolicy("telegram_pending"),
-  ],
-).enableRLS();
+  (t) => [index("telegram_pending_owner_idx").on(t.ownerId, t.createdAt)],
+);
 
 /** One CSV import: what it made, so it can be undone (Settings → Data → Import). */
-export const importBatches = pgTable(
+export const importBatches = mysqlTable(
   "import_batches",
   {
     ...baseColumns(),
     /** clients, projects or payments. */
-    kind: text("kind").notNull(),
-    fileName: text("file_name").notNull(),
-    imported: integer("imported").notNull(),
-    skipped: integer("skipped").notNull(),
-    undoneAt: timestamp("undone_at", { withTimezone: true }),
+    kind: varchar("kind", { length: 16 }).notNull(),
+    fileName: varchar("file_name", { length: 200 }).notNull(),
+    imported: int("imported").notNull(),
+    skipped: int("skipped").notNull(),
+    undoneAt: ts("undone_at"),
   },
-  (t) => [
-    index("import_batches_owner_idx").on(t.ownerId, t.createdAt),
-    ownerPolicy("import_batches"),
-  ],
-).enableRLS();
+  (t) => [index("import_batches_owner_idx").on(t.ownerId, t.createdAt)],
+);

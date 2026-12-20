@@ -48,20 +48,37 @@ export const NOT_BACKED_UP = [
   "telegram_pending",
 ] as const;
 
+/** Every table a full copy holds, in the order restore inserts them (parents first). */
+export const RESTORE_ORDER = [...BACKUP_TABLES, ...NOT_BACKED_UP] as const;
+export type CopyTable = (typeof RESTORE_ORDER)[number];
+
 export const BACKUP_FORMAT = "pixdesk-backup";
-export const BACKUP_VERSION = 1;
+/** 2: taken on MySQL. 1: taken on Postgres (Supabase), before December 2026; still restorable. */
+export const BACKUP_VERSION = 2;
+
+/**
+ * The Postgres schema after its 11 migrations is the MySQL schema after its first 3, so a
+ * version 1 backup with 11 migrations restores into a MySQL database at 3.
+ */
+const POSTGRES_TO_MYSQL_MIGRATIONS: Record<number, number> = { 11: 3 };
 
 export type BackupRow = Record<string, unknown>;
 export type BackupFile = {
   format: typeof BACKUP_FORMAT;
-  version: typeof BACKUP_VERSION;
+  version: 1 | 2;
   /** Number of database migrations applied when it was taken; restore needs the same. */
   migrations: number;
   takenAt: string;
   ownerId: string;
-  counts: Partial<Record<BackupTable, number>>;
-  tables: Partial<Record<BackupTable, BackupRow[]>>;
+  counts: Partial<Record<CopyTable, number>>;
+  tables: Partial<Record<CopyTable, BackupRow[]>>;
 };
+
+/** The MySQL migration count a backup needs, or null when no MySQL schema matches it. */
+export function mysqlMigrationsFor(file: Pick<BackupFile, "version" | "migrations">) {
+  if (file.version === 2) return file.migrations;
+  return POSTGRES_TO_MYSQL_MIGRATIONS[file.migrations] ?? null;
+}
 
 /** Checks the shape of a parsed backup file. Returns a reason when it can't be used. */
 export function checkBackup(
@@ -71,13 +88,13 @@ export function checkBackup(
   if (!f || typeof f !== "object" || f.format !== BACKUP_FORMAT) {
     return { ok: false, reason: "This isn't a PixDesk backup file." };
   }
-  if (f.version !== BACKUP_VERSION)
+  if (f.version !== 1 && f.version !== 2)
     return { ok: false, reason: `Unsupported backup version ${f.version}.` };
   if (typeof f.ownerId !== "string" || typeof f.migrations !== "number" || !f.tables) {
     return { ok: false, reason: "The backup file is incomplete." };
   }
   for (const [name, rows] of Object.entries(f.tables)) {
-    if (!(BACKUP_TABLES as readonly string[]).includes(name)) {
+    if (!(RESTORE_ORDER as readonly string[]).includes(name)) {
       return { ok: false, reason: `Unknown table in backup: ${name}` };
     }
     if (!Array.isArray(rows)) return { ok: false, reason: `Table ${name} isn't a list.` };

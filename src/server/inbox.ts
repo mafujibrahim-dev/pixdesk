@@ -16,7 +16,7 @@ import { clientInput, type ClientInput } from "@/lib/validation/client";
 import { calendarEvents } from "./calendar";
 import { leadSourceOptions, saveClient } from "./clients";
 import { withSource } from "./context";
-import { db, kickWebhooks, live, logActivity, schema as s, UserError } from "./core";
+import { db, kickWebhooks, live, logActivity, schema as s, UserError, keepExisting } from "./core";
 import { addNote } from "./related";
 
 const l = s.inboundLinks;
@@ -87,7 +87,7 @@ export async function createInboundLink(
         tokenHash: hash(token),
         leadSourceId: v.purpose === "lead" ? v.leadSourceId || null : null,
       })
-      .returning({ id: l.id });
+      .$returningId();
     await logActivity(tx, ownerId, {
       entityType: "inbound_link",
       entityId: row!.id,
@@ -101,12 +101,10 @@ export async function createInboundLink(
 /** Stops a link at once (and hides it). */
 export async function revokeInboundLink(ownerId: string, id: string) {
   await db.transaction(async (tx) => {
-    const [row] = await tx
-      .update(l)
-      .set({ deletedAt: new Date() })
-      .where(and(live(l, ownerId), eq(l.id, id)))
-      .returning({ name: l.name });
+    const where = and(live(l, ownerId), eq(l.id, id));
+    const [row] = await tx.select({ name: l.name }).from(l).where(where).for("update");
     if (!row) throw new UserError(messages.trash.notFound);
+    await tx.update(l).set({ deletedAt: new Date() }).where(where);
     await logActivity(tx, ownerId, {
       entityType: "inbound_link",
       entityId: id,
@@ -236,7 +234,7 @@ async function notify(ownerId: string, type: string, title: string, via: string,
       entityId: clientId,
       dedupeKey: `${type}:${clientId}:${Date.now()}`,
     })
-    .onConflictDoNothing();
+    .onDuplicateKeyUpdate(keepExisting);
 }
 
 /** 20 posts an hour per link: enough for a busy form, too few to flood you. */

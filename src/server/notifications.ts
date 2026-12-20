@@ -6,7 +6,7 @@ import { addDaysKey, hoursText, LONG_RUNNING_SECONDS } from "@/lib/timekeeping";
 import { fill, messages } from "@/lib/i18n";
 import { DEFAULT_WORK_DAYS, localDateKey, todayKey } from "@/lib/time";
 import { dailyBackup } from "./backup";
-import { db, live, schema as s } from "./core";
+import { db, live, schema as s, keepExisting } from "./core";
 import { listClients } from "./clients";
 import { followUpsDue, splitMyDay } from "@/lib/day";
 import { runExpenseRepeats } from "./expenses";
@@ -162,15 +162,12 @@ export async function syncNotifications(ownerId: string, now = new Date(), force
 
   await db.transaction(async (tx) => {
     if (rows.length) {
-      await tx
-        .insert(s.notifications)
-        .values(rows)
-        .onConflictDoNothing({ target: [s.notifications.ownerId, s.notifications.dedupeKey] });
+      await tx.insert(s.notifications).values(rows).onDuplicateKeyUpdate(keepExisting);
     }
     await tx
       .insert(s.settings)
       .values({ ownerId, notificationsSyncedAt: now })
-      .onConflictDoUpdate({ target: s.settings.ownerId, set: { notificationsSyncedAt: now } });
+      .onDuplicateKeyUpdate({ set: { notificationsSyncedAt: now } });
   });
 }
 
@@ -292,7 +289,7 @@ export async function listNotifications(ownerId: string, limit = 20) {
 export async function markNotificationRead(ownerId: string, id: string) {
   await db
     .update(s.notifications)
-    .set({ readAt: sql`now()` })
+    .set({ readAt: sql`now(3)` })
     .where(
       and(
         eq(s.notifications.ownerId, ownerId),
@@ -305,6 +302,6 @@ export async function markNotificationRead(ownerId: string, id: string) {
 export async function markAllNotificationsRead(ownerId: string) {
   await db
     .update(s.notifications)
-    .set({ readAt: sql`now()` })
+    .set({ readAt: sql`now(3)` })
     .where(and(eq(s.notifications.ownerId, ownerId), isNull(s.notifications.readAt)));
 }

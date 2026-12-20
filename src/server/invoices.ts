@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import type { z } from "zod";
 import { addDays } from "@/lib/date-range";
 import { formatPercentBp, formatRate, parsePercentBp, parseRate, settle } from "@/lib/fx";
@@ -25,7 +25,7 @@ function paidSubquery(ownerId: string) {
     .select({
       invoiceId: p.invoiceId,
       currency: p.currency,
-      sum: sql<string>`sum(${p.grossMinor})::text`.as("paid_sum"),
+      sum: sql<string>`sum(${p.grossMinor})`.as("paid_sum"),
     })
     .from(p)
     .where(live(p, ownerId))
@@ -275,18 +275,24 @@ export async function invoiceFormOptions(ownerId: string): Promise<InvoiceFormOp
   };
 }
 
-/** Next number for the year. The upsert locks the counter row, so two saves never share a number. */
+/**
+ * Next number for the year. The upsert locks the counter row until the transaction ends, so two
+ * saves never share a number; the read after it sees this transaction's own increment.
+ */
 async function nextNumber(tx: Tx, ownerId: string, year: number) {
   const [settings] = await tx
     .select({ prefix: s.settings.invoicePrefix })
     .from(s.settings)
     .where(eq(s.settings.ownerId, ownerId));
   const c = s.invoiceCounters;
-  const [row] = await tx
+  await tx
     .insert(c)
     .values({ ownerId, year, last: 1 })
-    .onConflictDoUpdate({ target: [c.ownerId, c.year], set: { last: sql`${c.last} + 1` } })
-    .returning({ last: c.last });
+    .onDuplicateKeyUpdate({ set: { last: sql`${c.last} + 1` } });
+  const [row] = await tx
+    .select({ last: c.last })
+    .from(c)
+    .where(and(eq(c.ownerId, ownerId), eq(c.year, year)));
   if (!row) throw new Error("invoice counter failed");
   return invoiceNumber(settings?.prefix ?? "PIX", year, row.last);
 }
@@ -433,7 +439,7 @@ async function writeInvoice(
           isDemo: opts.isDemo ?? false,
           ...values,
         })
-        .returning({ id: i.id });
+        .$returningId();
       if (!row) throw new Error("insert failed");
       id = row.id;
       await logActivity(tx, ownerId, {
@@ -482,7 +488,7 @@ async function writeInvoice(
         const [row] = await tx
           .insert(s.invoiceItems)
           .values({ ownerId, invoiceId, ...l })
-          .returning({ id: s.invoiceItems.id });
+          .$returningId();
         itemIds.push(row!.id);
       }
     }
@@ -605,7 +611,7 @@ export async function setInvoiceStatus(ownerId: string, id: string, to: "sent" |
       .where(and(live(i, ownerId), eq(i.id, id)));
     if (!inv) throw new UserError(messages.trash.notFound);
     const [{ count } = { count: 0 }] = await tx
-      .select({ count: sql<number>`count(*)::int` })
+      .select({ count: sql<number>`count(*)`.mapWith(Number) })
       .from(s.payments)
       .where(and(live(s.payments, ownerId), eq(s.payments.invoiceId, id)));
 

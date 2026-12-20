@@ -9,11 +9,11 @@ import {
   csvTable,
   toCsv,
   type BackupFile,
-  type BackupRow,
 } from "@/lib/backup-format";
+import { portableRow, storedColumns } from "@/lib/backup-rows";
 import { publicEnv } from "@/lib/env";
 import { serverEnv } from "@/lib/server-env";
-import { db, schema as s } from "./core";
+import { db, schema as s, matched } from "./core";
 
 const BUCKET = "backups";
 const KEEP = 30;
@@ -24,19 +24,23 @@ export async function buildBackup(ownerId: string, now = new Date()): Promise<Ba
   const counts: BackupFile["counts"] = {};
   // One table at a time keeps memory and connections modest; the account is small.
   for (const name of BACKUP_TABLES) {
-    const rows = (await db.execute(
-      sql`select * from ${sql.identifier(name)} where owner_id = ${ownerId} order by created_at, id`,
-    )) as unknown as BackupRow[];
-    tables[name] = [...rows];
-    counts[name] = rows.length;
+    const columns = storedColumns(name);
+    const [raw] = (await db.execute(
+      sql`select ${sql.join(
+        columns.map((c) => sql.identifier(c.name)),
+        sql`, `,
+      )} from ${sql.identifier(name)} where owner_id = ${ownerId} order by created_at, id`,
+    )) as unknown as [Record<string, unknown>[]];
+    tables[name] = raw.map((r) => portableRow(columns, r));
+    counts[name] = raw.length;
   }
-  const [m] = (await db.execute(
-    sql`select count(*)::int as n from drizzle.__drizzle_migrations`,
-  )) as unknown as { n: number }[];
+  const [[m]] = (await db.execute(
+    sql`select count(*) as n from __drizzle_migrations`,
+  )) as unknown as [{ n: number | string }[]];
   return {
     format: BACKUP_FORMAT,
     version: BACKUP_VERSION,
-    migrations: m?.n ?? 0,
+    migrations: Number(m?.n ?? 0),
     takenAt: now.toISOString(),
     ownerId,
     counts,
@@ -97,7 +101,7 @@ export async function takeBackup(ownerId: string, kind: "auto" | "manual", now =
   const [row] = await db
     .insert(s.backups)
     .values({ ownerId, kind, path, sizeBytes: body.length, rowCounts: file.counts })
-    .returning({ id: s.backups.id });
+    .$returningId();
 
   // Keep the newest 30. Backup files are copies, not your data, so old ones are removed for good.
   const old = await db
@@ -120,7 +124,7 @@ export async function takeBackup(ownerId: string, kind: "auto" | "manual", now =
  */
 export async function dailyBackup(ownerId: string, today: string) {
   if (!backupsAvailable()) return;
-  const [claimed] = await db
+  const claim = await db
     .update(s.settings)
     .set({ backupTakenOn: today })
     .where(
@@ -128,9 +132,8 @@ export async function dailyBackup(ownerId: string, today: string) {
         eq(s.settings.ownerId, ownerId),
         or(isNull(s.settings.backupTakenOn), lt(s.settings.backupTakenOn, today)),
       ),
-    )
-    .returning({ id: s.settings.id });
-  if (!claimed) return;
+    );
+  if (matched(claim) !== 1) return;
   try {
     await takeBackup(ownerId, "auto");
   } catch (err) {

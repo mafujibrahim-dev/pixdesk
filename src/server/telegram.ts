@@ -26,12 +26,22 @@ import {
 import { formatClock, weekdayOf } from "@/lib/timekeeping";
 import { localDayBounds, todayKey, APP_TZ } from "@/lib/time";
 import { parseApiInstant } from "@/lib/api-format";
+import { trigramSimilarity } from "@/lib/search-text";
 import { clientInput } from "@/lib/validation/client";
 import { paymentInput } from "@/lib/validation/money";
 import { taskInput } from "@/lib/validation/project";
 import { listClients, saveClient } from "./clients";
 import { withSource } from "./context";
-import { db, kickWebhooks, live, schema as s, UserError } from "./core";
+import {
+  db,
+  kickWebhooks,
+  live,
+  schema as s,
+  UserError,
+  matched,
+  keepExisting,
+  insertOnce,
+} from "./core";
 import { getRate, reportingCurrency } from "./fx";
 import { listInvoices } from "./invoices";
 import { upcomingDeadlines } from "./notifications";
@@ -234,13 +244,21 @@ type Update = {
 /** The owner whose linked chat this is, and claims the update so it runs once. */
 async function claim(chatId: string, updateId: number) {
   const [row] = await db
+    .select({ ownerId: st.ownerId })
+    .from(st)
+    .where(eq(st.telegramChatId, chatId));
+  if (!row) return null;
+  const res = await db
     .update(st)
     .set({ telegramUpdateId: updateId })
     .where(
-      and(eq(st.telegramChatId, chatId), sql`coalesce(${st.telegramUpdateId}, 0) < ${updateId}`),
-    )
-    .returning({ ownerId: st.ownerId });
-  return row?.ownerId ?? null;
+      and(
+        eq(st.ownerId, row.ownerId),
+        eq(st.telegramChatId, chatId),
+        sql`coalesce(${st.telegramUpdateId}, 0) < ${updateId}`,
+      ),
+    );
+  return matched(res) === 1 ? row.ownerId : null;
 }
 
 export async function handleUpdate(update: Update) {
@@ -272,11 +290,20 @@ export async function handleUpdate(update: Update) {
 }
 
 async function linkChat(chatId: string, code: string) {
-  const [row] = await db
-    .update(st)
-    .set({ telegramChatId: chatId, telegramLinkHash: null, telegramLinkExpires: null })
-    .where(and(eq(st.telegramLinkHash, hash(code.trim())), gte(st.telegramLinkExpires, sql`now()`)))
-    .returning({ ownerId: st.ownerId });
+  const valid = and(
+    eq(st.telegramLinkHash, hash(code.trim())),
+    gte(st.telegramLinkExpires, sql`now(3)`),
+  );
+  const [found] = await db.select({ ownerId: st.ownerId }).from(st).where(valid);
+  const linked =
+    found &&
+    matched(
+      await db
+        .update(st)
+        .set({ telegramChatId: chatId, telegramLinkHash: null, telegramLinkExpires: null })
+        .where(and(eq(st.ownerId, found.ownerId), valid)),
+    ) === 1;
+  const row = linked ? found : null;
   if (!row) {
     const known = await db.select({ id: st.ownerId }).from(st).where(eq(st.telegramChatId, chatId));
     await send(chatId, known.length ? t.alreadyLinked : t.badCode).catch(() => {});
@@ -291,7 +318,7 @@ async function linkChat(chatId: string, code: string) {
     await db
       .insert(s.telegramAlerts)
       .values(old.map((n) => ({ ownerId: row.ownerId, notificationId: n.id, held: true })))
-      .onConflictDoNothing();
+      .onDuplicateKeyUpdate(keepExisting);
   }
   await send(chatId, fill(t.linked, { help: helpText() }));
 }
@@ -455,18 +482,17 @@ async function findClients(ownerId: string, query: string) {
   const all = await listClients(ownerId);
   const hits = all.filter((c) => [c.name, c.company].some((x) => x?.toLowerCase().includes(q)));
   if (hits.length) return hits;
-  const similar = await db
-    .select({ id: s.clients.id })
-    .from(s.clients)
-    .where(
-      and(
-        live(s.clients, ownerId),
-        sql`greatest(similarity(lower(${s.clients.name}), ${q}), similarity(lower(coalesce(${s.clients.company}, '')), ${q})) > 0.3`,
-      ),
-    )
-    .orderBy(sql`similarity(lower(${s.clients.name}), ${q}) desc`)
-    .limit(3);
-  return all.filter((c) => similar.some((x) => x.id === c.id));
+  // A typo ("Olivia Benet"): the closest names, as pg_trgm used to rank them.
+  return all
+    .map((c) => ({
+      c,
+      name: trigramSimilarity(c.name, q),
+      best: Math.max(trigramSimilarity(c.name, q), trigramSimilarity(c.company ?? "", q)),
+    }))
+    .filter((x) => x.best > 0.3)
+    .sort((a, b) => b.name - a.name)
+    .slice(0, 3)
+    .map((x) => x.c);
 }
 
 async function commandPaid(ownerId: string, chatId: string, args: string) {
@@ -546,7 +572,7 @@ async function commandPaid(ownerId: string, chatId: string, args: string) {
   const [pending] = await db
     .insert(s.telegramPending)
     .values({ ownerId, kind: "payment", payload, expiresAt: new Date(Date.now() + 3_600_000) })
-    .returning({ id: s.telegramPending.id });
+    .$returningId();
   const fee = (minor: bigint, name: string | undefined) =>
     minor > 0n ? `\n− ${formatMoney(minor, currency)} ${escapeHtml(name ?? "")}` : "";
   await send(
@@ -589,18 +615,19 @@ async function handleButton(updateId: number, q: NonNullable<Update["callback_qu
         if (q.message) await edit(chatId, q.message.message_id, `✅ ${note}`);
         return;
       }
-      const [p] = await db
-        .update(s.telegramPending)
-        .set({ doneAt: new Date() })
-        .where(
-          and(
-            eq(s.telegramPending.ownerId, ownerId),
-            eq(s.telegramPending.id, id),
-            isNull(s.telegramPending.doneAt),
-            gte(s.telegramPending.expiresAt, sql`now()`),
-          ),
-        )
-        .returning();
+      const waiting = and(
+        eq(s.telegramPending.ownerId, ownerId),
+        eq(s.telegramPending.id, id),
+        isNull(s.telegramPending.doneAt),
+        gte(s.telegramPending.expiresAt, sql`now(3)`),
+      );
+      const [found] = await db.select().from(s.telegramPending).where(waiting);
+      // Claimed by compare-and-set: a double tap logs the payment once.
+      const p =
+        found &&
+        matched(await db.update(s.telegramPending).set({ doneAt: new Date() }).where(waiting)) === 1
+          ? found
+          : null;
       if (!p) {
         note = t.expired;
         return;
@@ -767,17 +794,13 @@ export async function maybeSendDigest(ownerId: string, now = new Date(), force =
       sentToday: row.sentOn === today,
     });
   if (!due) return false;
-  const [claimed] = await db
+  const claimed = await db
     .update(st)
     .set({ digestSentOn: today })
     .where(
-      and(
-        eq(st.ownerId, ownerId),
-        force ? sql`true` : sql`${st.digestSentOn} is distinct from ${today}`,
-      ),
-    )
-    .returning({ ownerId: st.ownerId });
-  if (!claimed) return false;
+      and(eq(st.ownerId, ownerId), force ? sql`true` : sql`not (${st.digestSentOn} <=> ${today})`),
+    );
+  if (matched(claimed) !== 1) return false;
   try {
     await send(row.chatId, buildDigest(data), [[open("/my-day", t.openMyDay)]]);
     return true;
@@ -830,12 +853,13 @@ export async function sendAlerts(ownerId: string, now = new Date()) {
     const kind = alertKindOf(x.type, x.priority === "high" || x.priority === "urgent");
     const wanted = kind && row.kinds.includes(kind) && x.taskStatus !== "done";
     // Claim first, so two servers never send the same alert.
-    const [claimed] = await db
-      .insert(s.telegramAlerts)
-      .values({ ownerId, notificationId: x.id, held: !wanted || hold })
-      .onConflictDoNothing()
-      .returning({ id: s.telegramAlerts.id });
-    if (!claimed || !wanted || hold) continue;
+    const claimed = { id: crypto.randomUUID() };
+    const won = await insertOnce(
+      db
+        .insert(s.telegramAlerts)
+        .values({ id: claimed.id, ownerId, notificationId: x.id, held: !wanted || hold }),
+    );
+    if (!won || !wanted || hold) continue;
     try {
       const buttons: Button[] = [];
       if (x.entityType === "task" && x.entityId)
@@ -862,10 +886,10 @@ export async function sendAlerts(ownerId: string, now = new Date()) {
 export async function pruneTelegram() {
   await db
     .delete(s.telegramPending)
-    .where(lt(s.telegramPending.expiresAt, sql`now() - interval '1 day'`));
+    .where(lt(s.telegramPending.expiresAt, sql`now(3) - interval 1 day`));
   await db
     .delete(s.telegramAlerts)
-    .where(lt(s.telegramAlerts.createdAt, sql`now() - interval '30 days'`));
+    .where(lt(s.telegramAlerts.createdAt, sql`now(3) - interval 30 day`));
 }
 
 /* ------------------------------------------------------------------ */

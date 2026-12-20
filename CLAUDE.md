@@ -6,10 +6,12 @@ show a plan and wait for "go" before each phase.
 ## Stack
 
 - Next.js 15 App Router, TypeScript strict (`noUncheckedIndexedAccess` on), pnpm
-- Supabase: Postgres + Auth (email/password + TOTP MFA). Drizzle ORM, migrations in `drizzle/`
+- MySQL (MariaDB 10.11 on cPanel): Drizzle `mysql-core` + `mysql2`, migrations in `drizzle/`.
+  Sign-in: Supabase Auth (email/password + TOTP MFA) until step M2 of `docs/plans/mysql-migration.md`
 - Tailwind v4 + shadcn/ui (new-york, neutral), lucide icons, next-themes
 - Zod v4 for every form/API input. Vitest (unit), Playwright (e2e)
-- Hosting: Railway via `Dockerfile` (Next standalone output)
+- Hosting: cPanel "Setup Node.js App" (Node 22) at crm.pixgads.com, set up in M5. Railway was
+  dropped; `railway.json` and `scripts/railway-env.ts` are leftovers, removed in M5
 
 ## Commands
 
@@ -22,8 +24,9 @@ show a plan and wait for "go" before each phase.
 | New migration from schema | `pnpm db:generate`                                                  |
 | Custom SQL migration      | `pnpm drizzle-kit generate --custom --name=<name>`                  |
 | Apply migrations          | `pnpm db:migrate`                                                   |
-| Fill DB URLs + email      | `pnpm setup:env` (asks interactively, tests the connection)         |
+| Fill MySQL URLs           | `pnpm setup:env`, or double-click `scripts/mysql-env.cmd`           |
 | Check DB setup            | `pnpm db:check` (read-only; never prints secrets)                   |
+| Supabase → MySQL (once)   | `pnpm db:copy-supabase [--dry-run]` (done in M1)                    |
 | Create owner + defaults   | `pnpm owner:create`, or double-click `scripts/create-account.cmd`   |
 | Fake data                 | `pnpm db:seed` (`--reset` to replace), `pnpm db:unseed` to remove   |
 | E2E sign-in (one time)    | double-click `scripts/setup-e2e.cmd` (`remove-e2e.cmd` undoes it)   |
@@ -42,8 +45,12 @@ show a plan and wait for "go" before each phase.
   separate window with a `.cmd` (see `scripts/create-account.cmd`). Hidden prompts look frozen: show `*`.
 - Next `output: "standalone"` needs symlink rights; it's on only when `BUILD_STANDALONE=1` (Docker).
 - Dev server for the preview pane: `.claude/launch.json` (`pixdesk-dev`, port 3000).
-- The dev DB is in eu-west-1: a dropped connection can leave a transaction "idle in transaction"
-  for a few minutes (it clears itself). A Trash purge or save that hangs is usually that, not a bug.
+- The dev DB is `pixgads_crm_dev` on cPanel MySQL (`crown.mywhiteserver.com:3306`), reached through
+  the Remote MySQL access host `103.237.%` (remove it after go-live). `pixgads_crm_live` is for the
+  live app only. Supabase is frozen as a fallback since M1 (`SUPABASE_DATABASE_URL`, read-only use).
+- This PC's clock ran ~6 s behind real time (measured 2026-12-20 against both databases and Google).
+  Columns defaulted by the database and times set in JS can then disagree by seconds; harmless,
+  but don't compare the two kinds. Windows → Time → Sync now fixes it.
 - Background code started from `instrumentation.ts` (ticker, Telegram poller) keeps the module it
   started with: restart the dev server to test changes to it.
 
@@ -52,12 +59,14 @@ show a plan and wait for "go" before each phase.
 - `src/app/(auth)` login, `/login/mfa`, `/setup-2fa`, `/not-allowed`
 - `src/app/(app)` signed-in sections; `layout.tsx` calls `requireOwner()`
 - `src/middleware.ts` routes every request by access state (see `src/lib/auth/access.ts`)
-- `src/db/schema.ts` all tables; `drizzle/` migrations (`0001_auth_guard.sql` is hand-written)
+- `src/db/schema.ts` all tables; `drizzle/` MySQL migrations (`0002_client_stage_dates.sql`, the
+  won/lost date triggers, is hand-written); the Postgres ones sit in `archive/drizzle-postgres/` until M6
 - `src/lib/` time, money, allowlist, rate limit, env, i18n, phone/countries, duplicates, recurrence,
   `day.ts` (My Day/pipeline/reminder rules), `search-text.ts`, `fx.ts` (rates, fees, settle),
   `invoice.ts`, `recurring.ts` (monthly runs), `analytics.ts`, `timekeeping.ts`, `hourly.ts`,
   `revisions.ts`, `templates.ts`, `calendar.ts` (ranges, deadline reminder rule), `vault-crypto.ts`
-  (AES-256-GCM, unlock cookie), `backup-format.ts` (table order, CSV rules), Phase 4: `api-keys.ts`
+  (AES-256-GCM, unlock cookie), `backup-format.ts` (table order, CSV rules), `backup-rows.ts`
+  (portable rows: ISO times, parsed JSON, exact money; both databases), Phase 4: `api-keys.ts`
   - `api-scopes.ts` (browser-safe), `api-format.ts`, `api-routes.ts` (endpoint table), `webhooks.ts`
   - `webhook-events.ts` (activity → event, signing, retries), `lead-inbox.ts`, `ics.ts`,
     `telegram.ts` (commands, digest), `csv-parse.ts`, `import.ts`; pure, unit-tested.
@@ -74,7 +83,8 @@ show a plan and wait for "go" before each phase.
 - `src/app/api/*` machine endpoints: `v1/[[...path]]`, `cron`, `hooks/lead/[token]`,
   `calendar/[file]`, `telegram`. `src/instrumentation.ts` starts the ticker and the bot
 - `src/components/` UI by area (`clients/`, `projects/`, `tasks/`, `my-day/`, `shell/`, `ui/`)
-- `scripts/` CLI scripts (own DB client; never import `src/db`, which is server-only)
+- `scripts/` CLI scripts (own DB client in `lib.ts`; never import `src/db`, which is server-only).
+  `restore-core.ts` is backup/restore on MySQL, shared by `db-restore.ts` and `copy-supabase.ts`
 - `e2e/phase{1,2,3,4}.spec.ts` acceptance tests; each makes its own "E2E …" client and purges it
 - `docs/plans/` phase plans, `docs/n8n/` the importable n8n workflow
 
@@ -100,14 +110,24 @@ show a plan and wait for "go" before each phase.
   still in use (only trailing numbers come back).
 - **Retainers and repeating expenses** run in the page-load sync (`notifications.ts`), claiming each
   row by compare-and-set on `next_on` before creating anything.
-- **Raw `sql` templates:** never pass a JS `Date` (postgres-js rejects it); use Drizzle operators
-  (`lt`, `gte`, …) or `.toISOString()`. Compare timestamps in SQL, not via JS Dates (µs vs ms).
+- **MySQL writes:** there is no `RETURNING`. New rows get their id from `$defaultFn` (`$returningId()`
+  hands it back); compare-and-set claims check `matched(result) === 1` (`core.ts`). Insert-unless-it-
+  exists is `.onDuplicateKeyUpdate(keepExisting)`, a claim by unique key is `insertOnce()`; never
+  `INSERT IGNORE` (it hides real errors). Need a row's values after an update? `select … for update` first.
+- **MySQL reads:** aggregates and `count(*)` come back as text: add `.mapWith(Number)`; boolean
+  expressions are 0/1: map them. JSON columns arrive already parsed (mysql2). NULLs sort first on
+  `asc` (Postgres: last): add `asc(sql\`${col} is null\`)` where order matters. Text compares are
+case-insensitive (`utf8mb4_unicode_ci`), so `like`(not`ilike`).
+- **Raw `sql` templates** use MySQL syntax: `now(3)`, `interval 5 minute`, `timestampdiff`,
+  `sum(case when … then … end)`, `json_unquote(json_extract(…))`; a moment goes in as `sqlTime(date)`.
+  Drag-to-reorder sets `sort_order` with `positionCase(col, ids)`.
 - **Demo data** has `is_demo = true`; `db:unseed` removes only that.
 - **Vault:** secrets/notes only ever stored as `v<version>.<nonce>.<ct>` with AAD `<entry id>:<field>`.
   Never log, return or revalidate a plaintext value; reveal is a read-only action needing the
   unlock cookie (fresh TOTP, 5 min). Never print `VAULT_KEY`.
 - **Backups:** a new owner-scoped table must be added to `BACKUP_TABLES` (parents first); a unit
-  test fails otherwise. Daily backup claims `settings.backup_taken_on` by compare-and-set.
+  test fails otherwise. Daily backup claims `settings.backup_taken_on` by compare-and-set. Rows go
+  through `backup-rows.ts`; files are version 2 (MySQL), version 1 (Postgres) still restores.
 - **UI text:** only in `messages/en.ts`. Empty states always have a CTA.
 - **`/api/*` routes** skip the session middleware and must check credentials themselves (API key,
   link token, Telegram secret, cron secret); `src/lib/api-guard.test.ts` fails otherwise. New REST
@@ -127,9 +147,9 @@ show a plan and wait for "go" before each phase.
   `hook_allowlist_signup` Before User Created hook (enabled; reads `private.app_config.allowed_email`).
   Tested: the hook does **not** run for `auth.admin.createUser` (service role), so it only guards public
   sign-up paths. The service role key is therefore as sensitive as the DB password.
-- RLS enabled on every table with `owner_id = auth.uid()` policies (defined in `schema.ts` via `pgPolicy`).
-  The anon role has no table grants.
-- **Drizzle connects as the DB owner and bypasses RLS.** Every query must filter by `ownerId` from `requireOwner()`.
+- No row-level security on MySQL (RLS only guarded Supabase's public API, which the app no longer
+  uses for data). The app is the only way in: **every query must filter by `ownerId` from
+  `requireOwner()`** (`live()`/`owned()`). Every `owner_id` has a foreign key to `users`.
 - Login rate limit: 5 attempts / 15 min / IP (in-memory; fine for one instance).
 - Secrets only in env. `server-only` guards `src/db` and `src/lib/server-env.ts`.
 
@@ -172,3 +192,14 @@ show a plan and wait for "go" before each phase.
   No new packages. Migrations 0005–0010. Telegram tested end to end against a stand-in API
   (`TELEGRAM_API_URL`); the real bot and n8n need the live deployment (4g, host not chosen yet:
   Railway or cPanel Node 22).
+- 2026-12-20 Hosting: Railway dropped for cPanel "Setup Node.js App" (crm.pixgads.com), which can't
+  reach Supabase, so the database moves to cPanel MySQL (MariaDB 10.11) in steps M1–M6
+  (`docs/plans/mysql-migration.md`). Search loses typo tolerance (Telegram /paid keeps it, in JS).
+- 2026-12-20 M1 done: schema on `mysql-core` (char(36) UUIDs, datetime(3) UTC, JSON lists, enums,
+  checks; "one running timer" = stored generated `is_running` + unique index), every query and
+  script on MySQL, migrations 0000–0002. `db:copy-supabase` copied 34 tables / 3,452 rows into
+  `pixgads_crm_dev` and compared every value (plus a plain-SQL totals check). Found: mysql2 parses
+  JSON columns itself, so the JSON column type must not parse again. Pages answer in ~0.3–0.6 s
+  (Supabase was 2–4 s). Sign-in is still Supabase Auth (M2 replaces it). Faster pages exposed a
+  hydration mismatch in Trash ("Deleted 5 seconds ago" via `relative()`) that swallowed clicks and
+  failed e2e phase 1; it now uses `<Ago>`.

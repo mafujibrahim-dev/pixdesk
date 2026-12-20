@@ -9,7 +9,7 @@ import { amountToMinor } from "@/lib/validation/common";
 import type { projectInput } from "@/lib/validation/project";
 import { comparable, jsonSafe } from "./clients";
 import { todayKey } from "@/lib/time";
-import { db, live, logActivity, schema as s, UserError } from "./core";
+import { db, live, logActivity, schema as s, UserError, positionCase } from "./core";
 import { applyTemplate } from "./templates";
 
 const p = s.projects;
@@ -82,7 +82,9 @@ export async function progressFor(
       .select({
         projectId: s.tasks.projectId,
         total: count(),
-        done: sql<number>`count(*) filter (where ${s.tasks.status} = 'done')::int`,
+        done: sql<number>`coalesce(sum(case when ${s.tasks.status} = 'done' then 1 else 0 end), 0)`.mapWith(
+          Number,
+        ),
       })
       .from(s.tasks)
       .where(and(live(s.tasks, ownerId), inArray(s.tasks.projectId, projectIds)))
@@ -91,7 +93,9 @@ export async function progressFor(
       .select({
         projectId: sql<string>`coalesce(${s.checklistItems.projectId}, ${s.tasks.projectId})`,
         total: count(),
-        done: sql<number>`count(*) filter (where ${s.checklistItems.done})::int`,
+        done: sql<number>`coalesce(sum(case when ${s.checklistItems.done} then 1 else 0 end), 0)`.mapWith(
+          Number,
+        ),
       })
       .from(s.checklistItems)
       .leftJoin(s.tasks, eq(s.tasks.id, s.checklistItems.taskId))
@@ -211,7 +215,7 @@ export async function saveProject(ownerId: string, v: z.output<typeof projectInp
       const [row] = await tx
         .insert(p)
         .values({ ownerId, ...values })
-        .returning({ id: p.id });
+        .$returningId();
       await logActivity(tx, ownerId, {
         entityType: "project",
         entityId: row!.id,
@@ -295,13 +299,10 @@ export async function moveProject(
       });
     }
     if (v.orderedIds.length) {
-      await tx.execute(sql`
-        update ${p} set sort_order = o.pos
-        from unnest(ARRAY[${sql.join(
-          v.orderedIds.map((id) => sql`${id}`),
-          sql`,`,
-        )}]::uuid[]) with ordinality as o(id, pos)
-        where ${p.id} = o.id and ${p.ownerId} = ${ownerId} and ${p.deletedAt} is null`);
+      await tx
+        .update(p)
+        .set({ sortOrder: positionCase(p.id, v.orderedIds) })
+        .where(and(live(p, ownerId), inArray(p.id, v.orderedIds)));
     }
   });
 }
@@ -338,7 +339,7 @@ export async function addUpdate(
     const [row] = await tx
       .insert(s.projectUpdates)
       .values({ ownerId, ...v })
-      .returning({ id: s.projectUpdates.id });
+      .$returningId();
     await logActivity(tx, ownerId, {
       entityType: "update",
       entityId: row!.id,

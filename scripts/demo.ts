@@ -3,24 +3,17 @@
  * `is_demo` (clients, projects, tasks); everything else hangs off those rows. This removes exactly
  * that, and never touches real rows.
  */
-import { and, eq, inArray, or, sql as dsql } from "drizzle-orm";
-import type { PgTransaction } from "drizzle-orm/pg-core";
+import { and, eq, inArray, or } from "drizzle-orm";
 import type { connect } from "./lib";
 import { schema as s } from "./lib";
 import { removeDemoMoney } from "./demo-money";
 
 type Db = ReturnType<typeof connect>["db"];
-type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0] | PgTransaction<never, never, never>;
+type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 
-/** Marks every client, project and task created in the current transaction as demo data. */
-export async function markCreatedInThisTransactionAsDemo(tx: Tx, ownerId: string) {
-  // now() is fixed for the whole transaction, and created_at defaults to now().
-  for (const table of [s.clients, s.projects, s.tasks]) {
-    await tx
-      .update(table)
-      .set({ isDemo: true })
-      .where(and(eq(table.ownerId, ownerId), dsql`${table.createdAt} = now()`));
-  }
+/** Adds a new id and the demo flag to rows about to be inserted (the seed marks them as it goes). */
+export function demoRows<T extends object>(rows: T[]): (T & { id: string; isDemo: true })[] {
+  return rows.map((r) => ({ ...r, id: crypto.randomUUID(), isDemo: true as const }));
 }
 
 /** Hard-deletes demo rows and everything attached to them. Returns how many of each went. */
@@ -86,7 +79,7 @@ export async function removeDemoData(tx: Tx, ownerId: string) {
   }
 
   // Money first: demo payments and invoices can hang off real clients too.
-  const money = await removeDemoMoney(tx as never, ownerId);
+  const money = await removeDemoMoney(tx, ownerId);
   if (money.ids.length) {
     await tx
       .delete(s.activityLog)

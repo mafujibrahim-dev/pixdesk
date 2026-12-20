@@ -12,7 +12,7 @@ import {
   weekStart,
 } from "@/lib/timekeeping";
 import type { timeEntryInput, timerStartInput } from "@/lib/validation/time";
-import { db, live, schema as s, UserError, type DbOrTx, type Tx } from "./core";
+import { db, live, schema as s, UserError, type DbOrTx, type Tx, sqlTime } from "./core";
 
 const te = s.timeEntries;
 const t = messages.time;
@@ -100,7 +100,7 @@ export async function startTimer(ownerId: string, v: z.output<typeof timerStartI
         // Time on a project is billable by default; personal time isn't.
         billable: target.projectId !== null,
       })
-      .returning({ id: te.id });
+      .$returningId();
     return { id: row!.id };
   });
 }
@@ -153,7 +153,7 @@ export async function saveTimeEntry(ownerId: string, v: z.output<typeof timeEntr
     const [row] = await tx
       .insert(te)
       .values({ ownerId, ...values })
-      .returning({ id: te.id });
+      .$returningId();
     return { id: row!.id };
   });
 }
@@ -246,9 +246,15 @@ export async function timeByProject(ownerId: string, projectIds?: string[]) {
   const rows = await db
     .select({
       projectId: te.projectId,
-      total: sql<number>`coalesce(sum(${te.seconds}), 0)::int`,
-      billable: sql<number>`coalesce(sum(${te.seconds}) filter (where ${te.billable}), 0)::int`,
-      unbilled: sql<number>`coalesce(sum(${te.seconds}) filter (where ${te.billable} and ${te.invoiceItemId} is null), 0)::int`,
+      total: sql<number>`coalesce(sum(${te.seconds}), 0)`.mapWith(Number),
+      billable:
+        sql<number>`coalesce(sum(case when ${te.billable} then ${te.seconds} else 0 end), 0)`.mapWith(
+          Number,
+        ),
+      unbilled:
+        sql<number>`coalesce(sum(case when ${te.billable} and ${te.invoiceItemId} is null then ${te.seconds} else 0 end), 0)`.mapWith(
+          Number,
+        ),
     })
     .from(te)
     .where(
@@ -269,7 +275,10 @@ export async function billableThisWeek(ownerId: string, now = new Date()) {
   const to = localDayBounds(fromLocalInput(`${addDaysKey(startDay, 6)}T12:00`)!).end;
   const [r] = await db
     .select({
-      seconds: sql<number>`coalesce(sum(coalesce(${te.seconds}, extract(epoch from (${now.toISOString()}::timestamptz - ${te.startedAt}))::int)), 0)::int`,
+      seconds:
+        sql<number>`coalesce(sum(coalesce(${te.seconds}, timestampdiff(second, ${te.startedAt}, ${sqlTime(now)}))), 0)`.mapWith(
+          Number,
+        ),
     })
     .from(te)
     .where(

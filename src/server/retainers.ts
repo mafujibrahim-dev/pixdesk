@@ -7,7 +7,16 @@ import { formatMoney, minorToInput, parseToMinor, type Currency } from "@/lib/mo
 import { dueRuns, firstOnOrAfter } from "@/lib/recurring";
 import { todayKey } from "@/lib/time";
 import type { retainerInput } from "@/lib/validation/money";
-import { db, live, logActivity, notificationsStale, schema as s, UserError, type Tx } from "./core";
+import {
+  db,
+  live,
+  logActivity,
+  notificationsStale,
+  schema as s,
+  UserError,
+  type Tx,
+  matched,
+} from "./core";
 import { saveInvoice } from "./invoices";
 import { getBusiness } from "./money-settings";
 
@@ -99,7 +108,7 @@ export async function saveRetainer(ownerId: string, v: z.output<typeof retainerI
       const [row] = await tx
         .insert(r)
         .values({ ownerId, ...values })
-        .returning({ id: r.id });
+        .$returningId();
       if (!row) throw new Error("insert failed");
       await logActivity(tx, ownerId, {
         entityType: "retainer",
@@ -200,12 +209,11 @@ export async function runRetainers(ownerId: string, today: string): Promise<Reta
   const drafts: RetainerDraft[] = [];
   for (const ret of due) {
     const plan = dueRuns(ret.nextOn, ret.day, today);
-    const [claimed] = await db
+    const claim = await db
       .update(r)
       .set({ nextOn: plan.nextOn })
-      .where(and(eq(r.id, ret.id), eq(r.nextOn, ret.nextOn)))
-      .returning({ id: r.id });
-    if (!claimed) continue; // another run got there first
+      .where(and(eq(r.id, ret.id), eq(r.nextOn, ret.nextOn)));
+    if (matched(claim) !== 1) continue; // another run got there first
 
     for (const on of plan.runs) {
       try {

@@ -9,14 +9,14 @@ import { connect, findUserId, requireEnv } from "./lib";
 async function main() {
   const ownerId = await findUserId(requireEnv("ALLOWED_EMAIL"));
   if (!ownerId) throw new Error("Owner account not found.");
-  const { sql, db } = connect();
+  const { db, end } = connect();
   try {
     const removed = await db.transaction((tx) => removeDemoData(tx, ownerId));
     console.log(
       `✓ Removed demo data: ${removed.clients} clients, ${removed.projects} projects, ${removed.tasks} tasks, ${removed.payments} payments`,
     );
   } finally {
-    await sql.end();
+    await end();
   }
 }
 

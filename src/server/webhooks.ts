@@ -21,7 +21,16 @@ import { paymentOut } from "./api/payments";
 import { projectOut } from "./api/projects";
 import { findTask, taskOut } from "./api/tasks";
 import { getClient } from "./clients";
-import { db, live, logActivity, owned, schema as s, UserError } from "./core";
+import {
+  db,
+  live,
+  logActivity,
+  owned,
+  schema as s,
+  UserError,
+  matched,
+  keepExisting,
+} from "./core";
 import { getInvoice } from "./invoices";
 import { listPayments } from "./payments";
 import { getProject, statusOptions } from "./projects";
@@ -63,8 +72,8 @@ export async function listEndpoints(ownerId: string): Promise<EndpointItem[]> {
       failingSince: e.failingSince,
       lastSuccessAt: e.lastSuccessAt,
       createdAt: e.createdAt,
-      pending: sql<number>`(select count(*)::int from ${d} where ${d.endpointId} = ${e.id} and ${d.status} = 'pending')`,
-      failed: sql<number>`(select count(*)::int from ${d} where ${d.endpointId} = ${e.id} and ${d.status} = 'failed')`,
+      pending: sql<number>`(select count(*) from ${d} where ${d.endpointId} = ${e.id} and ${d.status} = 'pending')`,
+      failed: sql<number>`(select count(*) from ${d} where ${d.endpointId} = ${e.id} and ${d.status} = 'failed')`,
     })
     .from(e)
     .where(live(e, ownerId))
@@ -94,9 +103,8 @@ export async function saveEndpoint(
     const res = await db
       .update(e)
       .set({ name: v.name, url: v.url, events })
-      .where(and(live(e, ownerId), eq(e.id, v.id)))
-      .returning({ id: e.id });
-    if (!res.length) throw new UserError(messages.trash.notFound);
+      .where(and(live(e, ownerId), eq(e.id, v.id)));
+    if (!matched(res)) throw new UserError(messages.trash.notFound);
     return { id: v.id, secret: null };
   }
   const keys = vaultKeys();
@@ -128,9 +136,8 @@ export async function rollSecret(ownerId: string, id: string) {
   const res = await db
     .update(e)
     .set({ secretCipher: encrypt(secret, keys[0]!, aad(id)) })
-    .where(and(live(e, ownerId), eq(e.id, id)))
-    .returning({ name: e.name });
-  if (!res.length) throw new UserError(messages.trash.notFound);
+    .where(and(live(e, ownerId), eq(e.id, id)));
+  if (!matched(res)) throw new UserError(messages.trash.notFound);
   return { secret };
 }
 
@@ -140,13 +147,12 @@ export async function setEndpointActive(ownerId: string, id: string, active: boo
     const res = await tx
       .update(e)
       .set(active ? { active, failingSince: null } : { active })
-      .where(and(live(e, ownerId), eq(e.id, id)))
-      .returning({ id: e.id });
-    if (!res.length) throw new UserError(messages.trash.notFound);
+      .where(and(live(e, ownerId), eq(e.id, id)));
+    if (!matched(res)) throw new UserError(messages.trash.notFound);
     if (active) {
       await tx
         .update(d)
-        .set({ nextAttemptAt: sql`now()` })
+        .set({ nextAttemptAt: sql`now(3)` })
         .where(and(eq(d.endpointId, id), eq(d.status, "pending")));
     }
   });
@@ -154,12 +160,10 @@ export async function setEndpointActive(ownerId: string, id: string, active: boo
 
 export async function deleteEndpoint(ownerId: string, id: string) {
   await db.transaction(async (tx) => {
-    const [row] = await tx
-      .update(e)
-      .set({ deletedAt: new Date(), active: false })
-      .where(and(live(e, ownerId), eq(e.id, id)))
-      .returning({ name: e.name });
+    const where = and(live(e, ownerId), eq(e.id, id));
+    const [row] = await tx.select({ name: e.name }).from(e).where(where).for("update");
     if (!row) throw new UserError(messages.trash.notFound);
+    await tx.update(e).set({ deletedAt: new Date(), active: false }).where(where);
     await logActivity(tx, ownerId, {
       entityType: "webhook",
       entityId: id,
@@ -207,10 +211,9 @@ export async function listDeliveries(ownerId: string, endpointId: string, limit 
 export async function resendDelivery(ownerId: string, id: string) {
   const res = await db
     .update(d)
-    .set({ status: "pending", attempts: 0, nextAttemptAt: sql`now()`, lastError: null })
-    .where(and(owned(d, ownerId), eq(d.id, id), sql`${d.eventId} is not null`))
-    .returning({ id: d.id });
-  if (!res.length) throw new UserError(messages.trash.notFound);
+    .set({ status: "pending", attempts: 0, nextAttemptAt: sql`now(3)`, lastError: null })
+    .where(and(owned(d, ownerId), eq(d.id, id), sql`${d.eventId} is not null`));
+  if (!matched(res)) throw new UserError(messages.trash.notFound);
   await deliverDue();
 }
 
@@ -363,7 +366,7 @@ async function fanOut() {
       .select()
       .from(ev)
       .where(
-        and(isNull(ev.fannedOutAt), or(isNull(ev.claimedUntil), lt(ev.claimedUntil, sql`now()`))),
+        and(isNull(ev.fannedOutAt), or(isNull(ev.claimedUntil), lt(ev.claimedUntil, sql`now(3)`))),
       )
       .orderBy(asc(ev.createdAt))
       .limit(50)
@@ -371,7 +374,7 @@ async function fanOut() {
     if (picked.length) {
       await tx
         .update(ev)
-        .set({ claimedUntil: sql`now() + interval '5 minutes'` })
+        .set({ claimedUntil: sql`now(3) + interval 5 minute` })
         .where(
           inArray(
             ev.id,
@@ -405,11 +408,11 @@ async function fanOut() {
               type: x.type,
             })),
           )
-          .onConflictDoNothing();
+          .onDuplicateKeyUpdate(keepExisting);
       }
       await tx
         .update(ev)
-        .set({ fannedOutAt: sql`now()`, data: snap.data, previous: snap.previous })
+        .set({ fannedOutAt: sql`now(3)`, data: snap.data, previous: snap.previous })
         .where(eq(ev.id, x.id));
     });
   }
@@ -419,33 +422,32 @@ async function fanOut() {
 /** Sends deliveries that are due, each claimed first so two dispatchers never send one twice. */
 async function deliverDue() {
   const claimed = await db.transaction(async (tx) => {
+    // Only delivery rows are locked (endpoints are checked in a subquery, not joined).
+    const live = tx
+      .select({ id: e.id })
+      .from(e)
+      .where(and(eq(e.active, true), isNull(e.deletedAt)));
     const due = await tx
-      .select({ id: d.id })
+      .select()
       .from(d)
-      .innerJoin(e, eq(e.id, d.endpointId))
       .where(
-        and(
-          eq(d.status, "pending"),
-          lt(d.nextAttemptAt, sql`now()`),
-          eq(e.active, true),
-          isNull(e.deletedAt),
-        ),
+        and(eq(d.status, "pending"), lt(d.nextAttemptAt, sql`now(3)`), inArray(d.endpointId, live)),
       )
       .orderBy(asc(d.nextAttemptAt))
       .limit(20)
-      .for("update", { of: d, skipLocked: true });
+      .for("update", { skipLocked: true });
     if (!due.length) return [];
     // A 5-minute lease: if this process dies mid-send, another tick picks it up again.
-    return tx
+    await tx
       .update(d)
-      .set({ attempts: sql`${d.attempts} + 1`, nextAttemptAt: sql`now() + interval '5 minutes'` })
+      .set({ attempts: sql`${d.attempts} + 1`, nextAttemptAt: sql`now(3) + interval 5 minute` })
       .where(
         inArray(
           d.id,
           due.map((x) => x.id),
         ),
-      )
-      .returning();
+      );
+    return due.map((x) => ({ ...x, attempts: x.attempts + 1 }));
   });
 
   for (const delivery of claimed) {
@@ -489,11 +491,14 @@ async function deliverDue() {
 
 /** Starts the failure clock; after 24 hours of failures the endpoint is paused and you're told. */
 async function markFailing(ownerId: string, id: string, name: string, now: Date) {
-  const [row] = await db
+  await db
     .update(e)
-    .set({ failingSince: sql`coalesce(${e.failingSince}, now())` })
-    .where(eq(e.id, id))
-    .returning({ failingSince: e.failingSince, active: e.active });
+    .set({ failingSince: sql`coalesce(${e.failingSince}, now(3))` })
+    .where(eq(e.id, id));
+  const [row] = await db
+    .select({ failingSince: e.failingSince, active: e.active })
+    .from(e)
+    .where(eq(e.id, id));
   if (!row?.failingSince || !row.active) return;
   if (now.getTime() - row.failingSince.getTime() < PAUSE_AFTER_MS) return;
   await db.update(e).set({ active: false }).where(eq(e.id, id));
@@ -507,7 +512,7 @@ async function markFailing(ownerId: string, id: string, name: string, now: Date)
       link: "/settings/webhooks",
       dedupeKey: `webhook_paused:${id}:${row.failingSince.toISOString()}`,
     })
-    .onConflictDoNothing();
+    .onDuplicateKeyUpdate(keepExisting);
 }
 
 /** task.overdue: once per task and due date, for tasks that went overdue in the last 7 days. */
@@ -532,12 +537,12 @@ export async function queueOverdueTasks(ownerId: string, now = new Date()) {
         dedupeKey: `task.overdue:${x.id}:${x.dueAt!.toISOString()}`,
       })),
     )
-    .onConflictDoNothing();
+    .onDuplicateKeyUpdate(keepExisting);
 }
 
 /** Events and deliveries are kept 30 days. */
 async function prune() {
-  const cutoff = sql`now() - interval '30 days'`;
+  const cutoff = sql`now(3) - interval 30 day`;
   await db.delete(d).where(lt(d.createdAt, cutoff));
   await db.delete(ev).where(and(lt(ev.createdAt, cutoff), sql`${ev.fannedOutAt} is not null`));
 }

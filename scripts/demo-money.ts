@@ -57,10 +57,10 @@ export async function seedMoney({ tx, ownerId, day, cid, pid }: Ctx) {
   // Fee profiles are the owner's own settings: reuse them, creating the defaults only if none exist.
   let fees = await tx.select().from(s.feeProfiles).where(eq(s.feeProfiles.ownerId, ownerId));
   if (!fees.length) {
-    fees = await tx
+    await tx
       .insert(s.feeProfiles)
-      .values(DEFAULT_FEES.map((f, i) => ({ ownerId, ...f, sortOrder: i })))
-      .returning();
+      .values(DEFAULT_FEES.map((f, i) => ({ ownerId, ...f, sortOrder: i })));
+    fees = await tx.select().from(s.feeProfiles).where(eq(s.feeProfiles.ownerId, ownerId));
   }
   const fee = (name: string) => fees.find((f) => f.name === name && !f.deletedAt) ?? null;
 
@@ -127,32 +127,30 @@ export async function seedMoney({ tx, ownerId, day, cid, pid }: Ctx) {
       rateToReporting: parseRate(toRep),
     });
     n++;
-    const [row] = await tx
-      .insert(s.invoices)
-      .values({
-        ownerId,
-        number: `DEMO-${year}-${String(n).padStart(3, "0")}`,
-        clientId: cid(v.client),
-        retainerId: v.retainerId ?? null,
-        currency: v.currency,
-        status: v.status,
-        issueDate: day(-v.issued),
-        dueDate: day(-v.issued + v.dueIn),
-        taxLabel: v.taxLabel ?? null,
-        taxBp: v.taxBp ?? 0,
-        subtotalMinor: totals.subtotal,
-        taxMinor: totals.tax,
-        totalMinor: totals.total,
-        rateToBdt: bdt,
-        reportingCurrency: rep,
-        rateToReporting: toRep,
-        totalBdtMinor: conv.grossBdt,
-        totalReportingMinor: conv.grossReporting,
-        sentAt: v.status === "draft" ? null : new Date(`${day(-v.issued)}T08:00:00Z`),
-        isDemo: true,
-      })
-      .returning({ id: s.invoices.id, total: s.invoices.totalMinor });
-    if (!row) throw new Error("invoice insert failed");
+    const row = { id: crypto.randomUUID(), total: totals.total };
+    await tx.insert(s.invoices).values({
+      id: row.id,
+      ownerId,
+      number: `DEMO-${year}-${String(n).padStart(3, "0")}`,
+      clientId: cid(v.client),
+      retainerId: v.retainerId ?? null,
+      currency: v.currency,
+      status: v.status,
+      issueDate: day(-v.issued),
+      dueDate: day(-v.issued + v.dueIn),
+      taxLabel: v.taxLabel ?? null,
+      taxBp: v.taxBp ?? 0,
+      subtotalMinor: totals.subtotal,
+      taxMinor: totals.tax,
+      totalMinor: totals.total,
+      rateToBdt: bdt,
+      reportingCurrency: rep,
+      rateToReporting: toRep,
+      totalBdtMinor: conv.grossBdt,
+      totalReportingMinor: conv.grossReporting,
+      sentAt: v.status === "draft" ? null : new Date(`${day(-v.issued)}T08:00:00Z`),
+      isDemo: true,
+    });
     const projectId = v.project ? pid(v.project) : null;
     await tx.insert(s.invoiceItems).values(
       lines.map((l) => ({
@@ -353,21 +351,19 @@ export async function seedMoney({ tx, ownerId, day, cid, pid }: Ctx) {
   });
 
   /* Retainer: Google Ads management for Brightpath, $800 on the 1st, starting next month. */
-  const [ret] = await tx
-    .insert(s.retainers)
-    .values({
-      ownerId,
-      clientId: cid("brightpath"),
-      projectId: pid("Google Ads management"),
-      description: "Google Ads management (monthly)",
-      amountMinor: 80000n,
-      currency: "USD",
-      dayOfMonth: 1,
-      nextOn: firstOnOrAfter(day(1), 1),
-      isDemo: true,
-    })
-    .returning({ id: s.retainers.id });
-  if (!ret) throw new Error("retainer insert failed");
+  const ret = { id: crypto.randomUUID() };
+  await tx.insert(s.retainers).values({
+    id: ret.id,
+    ownerId,
+    clientId: cid("brightpath"),
+    projectId: pid("Google Ads management"),
+    description: "Google Ads management (monthly)",
+    amountMinor: 80000n,
+    currency: "USD",
+    dayOfMonth: 1,
+    nextOn: firstOnOrAfter(day(1), 1),
+    isDemo: true,
+  });
 
   /* Expenses */
   const expense = async (v: {
@@ -468,10 +464,15 @@ export async function seedMoney({ tx, ownerId, day, cid, pid }: Ctx) {
 
 /** Removes demo money rows (they may hang off real clients, so delete by flag, not by client). */
 export async function removeDemoMoney(tx: Tx, ownerId: string) {
-  const p = await tx
+  const ids = async (t: typeof s.payments | typeof s.retainers | typeof s.expenses) =>
+    tx
+      .select({ id: t.id })
+      .from(t)
+      .where(and(eq(t.ownerId, ownerId), eq(t.isDemo, true)));
+  const p = await ids(s.payments);
+  await tx
     .delete(s.payments)
-    .where(and(eq(s.payments.ownerId, ownerId), eq(s.payments.isDemo, true)))
-    .returning({ id: s.payments.id });
+    .where(and(eq(s.payments.ownerId, ownerId), eq(s.payments.isDemo, true)));
   const inv = await tx
     .select({ id: s.invoices.id })
     .from(s.invoices)
@@ -480,14 +481,14 @@ export async function removeDemoMoney(tx: Tx, ownerId: string) {
   await tx
     .delete(s.invoices)
     .where(and(eq(s.invoices.ownerId, ownerId), eq(s.invoices.isDemo, true)));
-  const r = await tx
+  const r = await ids(s.retainers);
+  await tx
     .delete(s.retainers)
-    .where(and(eq(s.retainers.ownerId, ownerId), eq(s.retainers.isDemo, true)))
-    .returning({ id: s.retainers.id });
-  const e = await tx
+    .where(and(eq(s.retainers.ownerId, ownerId), eq(s.retainers.isDemo, true)));
+  const e = await ids(s.expenses);
+  await tx
     .delete(s.expenses)
-    .where(and(eq(s.expenses.ownerId, ownerId), eq(s.expenses.isDemo, true)))
-    .returning({ id: s.expenses.id });
+    .where(and(eq(s.expenses.ownerId, ownerId), eq(s.expenses.isDemo, true)));
   return {
     ids: [...p, ...inv, ...r, ...e].map((x) => x.id),
     payments: p.length,

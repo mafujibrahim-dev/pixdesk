@@ -13,7 +13,7 @@ import {
   type templateInput,
   type TemplateInput,
 } from "@/lib/validation/templates";
-import { db, live, logActivity, schema as s, UserError, type Tx } from "./core";
+import { db, live, logActivity, schema as s, UserError, type Tx, matched } from "./core";
 
 const pt = s.projectTemplates;
 const t = messages.templates;
@@ -41,9 +41,8 @@ export async function ensureStarterTemplates(ownerId: string) {
     const claimed = await tx
       .update(s.settings)
       .set({ templatesSeeded: true })
-      .where(and(eq(s.settings.ownerId, ownerId), eq(s.settings.templatesSeeded, false)))
-      .returning({ ownerId: s.settings.ownerId });
-    if (!claimed.length) return;
+      .where(and(eq(s.settings.ownerId, ownerId), eq(s.settings.templatesSeeded, false)));
+    if (matched(claimed) !== 1) return;
     await tx.insert(pt).values(
       STARTER_TEMPLATES.map((x) => ({
         ownerId,
@@ -132,7 +131,7 @@ export async function saveTemplate(ownerId: string, v: z.output<typeof templateI
     const [row] = await tx
       .insert(pt)
       .values({ ownerId, ...values })
-      .returning({ id: pt.id });
+      .$returningId();
     await logActivity(tx, ownerId, {
       entityType: "template",
       entityId: row!.id,
@@ -242,7 +241,7 @@ export async function saveProjectAsTemplate(ownerId: string, projectId: string) 
         })),
         checklist: items.slice(0, 60).map((x) => x.text.slice(0, 300)),
       })
-      .returning({ id: pt.id });
+      .$returningId();
     await logActivity(tx, ownerId, {
       entityType: "template",
       entityId: row!.id,

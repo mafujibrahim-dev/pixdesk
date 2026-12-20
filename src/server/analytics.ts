@@ -122,7 +122,7 @@ async function loadHours(ownerId: string, from: string, to: string) {
       clientId: s.projects.clientId,
       clientName: s.clients.name,
       serviceType: s.projects.serviceType,
-      seconds: sql<number>`coalesce(sum(${te.seconds}), 0)::int`,
+      seconds: sql<number>`coalesce(sum(${te.seconds}), 0)`.mapWith(Number),
     })
     .from(te)
     .innerJoin(s.projects, eq(s.projects.id, te.projectId))
@@ -161,8 +161,11 @@ async function loadCapacity(ownerId: string, today: string) {
       .where(eq(s.settings.ownerId, ownerId)),
     db
       .select({
-        total: sql<number>`coalesce(sum(${te.seconds}), 0)::int`,
-        billable: sql<number>`coalesce(sum(${te.seconds}) filter (where ${te.billable}), 0)::int`,
+        total: sql<number>`coalesce(sum(${te.seconds}), 0)`.mapWith(Number),
+        billable:
+          sql<number>`coalesce(sum(case when ${te.billable} then ${te.seconds} else 0 end), 0)`.mapWith(
+            Number,
+          ),
       })
       .from(te)
       .where(
@@ -196,8 +199,8 @@ export async function loadAnalytics(ownerId: string, from: string, to: string) {
     loadLeads(ownerId),
     db
       .select({
-        bdt: sql<string>`coalesce(sum(${s.expenses.amountBdtMinor}), 0)::text`,
-        rep: sql<string>`coalesce(sum(case when ${s.expenses.reportingCurrency} = ${reporting} then ${s.expenses.amountReportingMinor} else 0 end), 0)::text`,
+        bdt: sql<string>`coalesce(sum(${s.expenses.amountBdtMinor}), 0)`,
+        rep: sql<string>`coalesce(sum(case when ${s.expenses.reportingCurrency} = ${reporting} then ${s.expenses.amountReportingMinor} else 0 end), 0)`,
       })
       .from(s.expenses)
       .where(

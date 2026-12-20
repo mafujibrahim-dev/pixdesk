@@ -5,7 +5,7 @@ import { fill, messages } from "@/lib/i18n";
 import { formatMoney, parseToMinor, type Currency } from "@/lib/money";
 import { revisionSlots, revisionStatus } from "@/lib/revisions";
 import type { billRevisionInput, revisionInput } from "@/lib/validation/project";
-import { db, live, logActivity, schema as s, UserError } from "./core";
+import { db, live, logActivity, schema as s, UserError, matched } from "./core";
 import { addToDraft } from "./invoices";
 
 const r = s.revisions;
@@ -108,7 +108,7 @@ export async function saveRevision(ownerId: string, v: z.output<typeof revisionI
         description: v.description,
         countsAgainstIncluded: v.countsAgainstIncluded,
       })
-      .returning({ id: r.id });
+      .$returningId();
     await logActivity(tx, ownerId, {
       entityType: "revision",
       entityId: row!.id,
@@ -176,9 +176,8 @@ export async function billRevision(ownerId: string, v: z.output<typeof billRevis
       const done = await tx
         .update(r)
         .set({ invoiceItemId: itemId! })
-        .where(and(live(r, ownerId), eq(r.id, rev.id), isNull(r.invoiceItemId)))
-        .returning({ id: r.id });
-      if (done.length !== 1) throw new UserError(t.alreadyBilled);
+        .where(and(live(r, ownerId), eq(r.id, rev.id), isNull(r.invoiceItemId)));
+      if (matched(done) !== 1) throw new UserError(t.alreadyBilled);
       // First billing sets the project's price, so the next one doesn't ask.
       if (!project.price) {
         await tx

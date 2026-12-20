@@ -19,7 +19,7 @@ async function paidSum(
 ): Promise<bigint> {
   const p = s.payments;
   const [row] = await tx
-    .select({ sum: sql<string>`coalesce(sum(${p.grossMinor}), 0)::text` })
+    .select({ sum: sql<string>`coalesce(sum(${p.grossMinor}), 0)` })
     .from(p)
     .where(
       and(

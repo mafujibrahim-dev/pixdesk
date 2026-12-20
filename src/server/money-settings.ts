@@ -6,7 +6,7 @@ import { messages } from "@/lib/i18n";
 import { minorToInput, parseToMinor } from "@/lib/money";
 import { normalizeUrl } from "@/lib/validation/common";
 import type { businessInput, feeProfileInput, paymentProfileInput } from "@/lib/validation/money";
-import { db, live, schema as s, UserError } from "./core";
+import { db, live, schema as s, UserError, keepExisting, matched, isDuplicate } from "./core";
 
 /** Starting fees (editable in Settings → Money). Platforms change these, so they live in the DB. */
 const DEFAULT_FEES = [
@@ -41,7 +41,7 @@ export async function listFeeProfiles(ownerId: string): Promise<FeeProfile[]> {
     await db
       .insert(s.feeProfiles)
       .values(DEFAULT_FEES.map((f, i) => ({ ownerId, ...f, sortOrder: i })))
-      .onConflictDoNothing();
+      .onDuplicateKeyUpdate(keepExisting);
     rows = await read();
   }
   return rows.map((r) => ({
@@ -77,21 +77,20 @@ export async function saveFeeProfile(ownerId: string, v: z.output<typeof feeProf
   };
   try {
     if (v.id) {
-      const [row] = await db
+      const res = await db
         .update(s.feeProfiles)
         .set(values)
-        .where(and(live(s.feeProfiles, ownerId), eq(s.feeProfiles.id, v.id)))
-        .returning({ id: s.feeProfiles.id });
-      if (!row) throw new UserError(messages.trash.notFound);
-      return row.id;
+        .where(and(live(s.feeProfiles, ownerId), eq(s.feeProfiles.id, v.id)));
+      if (!matched(res)) throw new UserError(messages.trash.notFound);
+      return v.id;
     }
     const [row] = await db
       .insert(s.feeProfiles)
       .values({ ownerId, ...values, sortOrder: 100 })
-      .returning({ id: s.feeProfiles.id });
+      .$returningId();
     return row!.id;
   } catch (err) {
-    if (isUniqueViolation(err)) throw new UserError(messages.money.feeNameTaken);
+    if (isDuplicate(err)) throw new UserError(messages.money.feeNameTaken);
     throw err;
   }
 }
@@ -132,18 +131,17 @@ export async function listPaymentProfiles(ownerId: string): Promise<PaymentProfi
 
 export async function savePaymentProfile(ownerId: string, v: z.output<typeof paymentProfileInput>) {
   if (v.id) {
-    const [row] = await db
+    const res = await db
       .update(s.paymentProfiles)
       .set({ name: v.name, instructions: v.instructions })
-      .where(and(live(s.paymentProfiles, ownerId), eq(s.paymentProfiles.id, v.id)))
-      .returning({ id: s.paymentProfiles.id });
-    if (!row) throw new UserError(messages.trash.notFound);
-    return row.id;
+      .where(and(live(s.paymentProfiles, ownerId), eq(s.paymentProfiles.id, v.id)));
+    if (!matched(res)) throw new UserError(messages.trash.notFound);
+    return v.id;
   }
   const [row] = await db
     .insert(s.paymentProfiles)
     .values({ ownerId, name: v.name, instructions: v.instructions })
-    .returning({ id: s.paymentProfiles.id });
+    .$returningId();
   return row!.id;
 }
 
@@ -217,12 +215,5 @@ export async function saveBusiness(ownerId: string, v: z.output<typeof businessI
   await db
     .insert(s.settings)
     .values({ ownerId, ...values })
-    .onConflictDoUpdate({ target: s.settings.ownerId, set: values });
-}
-
-function isUniqueViolation(err: unknown): boolean {
-  const code =
-    (err as { code?: string; cause?: { code?: string } })?.code ??
-    (err as { cause?: { code?: string } })?.cause?.code;
-  return code === "23505";
+    .onDuplicateKeyUpdate({ set: values });
 }

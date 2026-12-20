@@ -11,7 +11,7 @@ import { parsePhone } from "@/lib/phone";
 import { amountToMinor, normalizeUrl } from "@/lib/validation/common";
 import { parseTags, type clientInput } from "@/lib/validation/client";
 import type { z } from "zod";
-import { db, live, logActivity, schema as s, UserError, type Tx } from "./core";
+import { db, live, logActivity, schema as s, UserError, type Tx, positionCase } from "./core";
 
 const c = s.clients;
 
@@ -177,7 +177,7 @@ export async function saveClient(
       const [row] = await tx
         .insert(c)
         .values({ ownerId, ...values })
-        .returning({ id: c.id });
+        .$returningId();
       if (!row) throw new Error("insert failed");
       await logActivity(tx, ownerId, {
         entityType: "client",
@@ -286,14 +286,10 @@ export async function moveClient(
     }
     // One statement: sort_order = position in the column.
     if (v.orderedIds.length) {
-      await tx.execute(sql`
-        update ${c} set sort_order = o.pos
-        from unnest(ARRAY[${sql.join(
-          v.orderedIds.map((id) => sql`${id}`),
-          sql`,`,
-        )}]::uuid[])
-          with ordinality as o(id, pos)
-        where ${c.id} = o.id and ${c.ownerId} = ${ownerId} and ${c.deletedAt} is null`);
+      await tx
+        .update(c)
+        .set({ sortOrder: positionCase(c.id, v.orderedIds) })
+        .where(and(live(c, ownerId), inArray(c.id, v.orderedIds)));
     }
   });
 }

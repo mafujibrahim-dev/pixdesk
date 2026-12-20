@@ -3,77 +3,102 @@
  *
  *   pnpm db:check
  *
- * Tests both connection URLs, then reports tables, RLS, the sign-up guard and the owner.
+ * For DATABASE_URL (and MYSQL_LIVE_URL when set): connects, then reports the server, the
+ * character set, tables, migrations, the stage-date triggers and the owner row.
  */
 import { config } from "dotenv";
-import postgres from "postgres";
+import mysql from "mysql2/promise";
 
 config({ path: ".env.local", quiet: true });
 
-async function check(key: "DATABASE_URL" | "DIRECT_DATABASE_URL") {
+const EXPECTED_TABLES = 35;
+
+async function one<T>(conn: mysql.Connection, query: string, values: unknown[] = []) {
+  const [rows] = await conn.query(query, values);
+  return (rows as T[])[0];
+}
+
+async function check(key: "DATABASE_URL" | "MYSQL_LIVE_URL") {
   const url = process.env[key];
-  if (!url) return console.log(`✗ ${key} is not set`);
-  const sql = postgres(url, { prepare: false, max: 1, connect_timeout: 15, onnotice: () => {} });
+  if (!url) return console.log(key === "DATABASE_URL" ? `✗ ${key} is not set` : `- ${key} not set`);
+  if (!url.startsWith("mysql://")) {
+    console.log(`✗ ${key} isn't a mysql:// URL (run pnpm setup:env)`);
+    process.exitCode = 1;
+    return;
+  }
+  let conn: mysql.Connection | undefined;
   try {
-    await sql`select 1`;
-    console.log(`✓ ${key} connects`);
-    if (key !== "DIRECT_DATABASE_URL") return;
+    conn = await mysql.createConnection({ uri: url, connectTimeout: 15_000 });
+    const info = await one<{ v: string; db: string; cs: string }>(
+      conn,
+      "select version() as v, database() as db, @@character_set_database as cs",
+    );
+    console.log(`✓ ${key} connects: ${info?.db} on ${info?.v}`);
+    console.log(`  ${info?.cs === "utf8mb4" ? "✓" : "✗"} character set ${info?.cs}`);
 
-    const tables = await sql<{ name: string; rls: boolean; policies: number }[]>`
-      select c.relname as name, c.relrowsecurity as rls,
-             (select count(*)::int from pg_policies p
-               where p.schemaname = 'public' and p.tablename = c.relname) as policies
-      from pg_class c join pg_namespace n on n.oid = c.relnamespace
-      where n.nspname = 'public' and c.relkind = 'r'
-      order by 1`;
-    console.log(`  public tables: ${tables.length}`);
-    for (const t of tables) {
-      console.log(
-        `    ${t.rls && t.policies > 0 ? "✓" : "✗"} ${t.name} (RLS ${t.rls ? "on" : "OFF"}, ${t.policies} policies)`,
-      );
-    }
+    const tables = await one<{ n: number }>(
+      conn,
+      "select count(*) as n from information_schema.tables where table_schema = database() and table_name <> '__drizzle_migrations'",
+    );
+    const n = Number(tables?.n ?? 0);
+    console.log(
+      `  ${n === EXPECTED_TABLES ? "✓" : "✗"} tables: ${n} (expected ${EXPECTED_TABLES})`,
+    );
 
-    const [mig] = await sql`select to_regclass('drizzle.__drizzle_migrations') is not null as ok`;
-    if (mig?.ok) {
-      const [{ n } = { n: 0 }] =
-        await sql`select count(*)::int as n from drizzle.__drizzle_migrations`;
-      console.log(`  migrations applied: ${n}`);
-    } else {
-      console.log("  migrations applied: 0");
-    }
+    const latin = await one<{ n: number }>(
+      conn,
+      "select count(*) as n from information_schema.tables where table_schema = database() and table_collation not like 'utf8mb4%'",
+    );
+    if (Number(latin?.n)) console.log(`  ✗ ${latin?.n} tables aren't utf8mb4`);
 
-    const [hook] =
-      await sql`select to_regprocedure('public.hook_allowlist_signup(jsonb)') is not null as ok`;
-    console.log(`  ${hook?.ok ? "✓" : "✗"} sign-up guard function`);
+    const mig = await one<{ n: number }>(
+      conn,
+      "select count(*) as n from information_schema.tables where table_schema = database() and table_name = '__drizzle_migrations'",
+    );
+    const applied = Number(mig?.n)
+      ? Number(
+          (await one<{ n: number }>(conn, "select count(*) as n from __drizzle_migrations"))?.n,
+        )
+      : 0;
+    console.log(`  migrations applied: ${applied}`);
 
-    const [cfg] = await sql`select to_regclass('private.app_config') is not null as ok`;
-    if (cfg?.ok) {
-      const [row] = await sql`select value from private.app_config where key = 'allowed_email'`;
+    const triggers = await one<{ n: number }>(
+      conn,
+      "select count(*) as n from information_schema.triggers where trigger_schema = database() and trigger_name like 'clients_stage_dates%'",
+    );
+    console.log(
+      `  ${Number(triggers?.n) === 2 ? "✓" : "✗"} client stage-date triggers: ${triggers?.n}`,
+    );
+
+    if (n > 0) {
       const allowed = process.env.ALLOWED_EMAIL?.trim().toLowerCase();
+      const owner = allowed
+        ? await one<{ id: string }>(conn, "select id from users where email = ?", [allowed])
+        : undefined;
       console.log(
-        `  ${row && row.value === allowed ? "✓" : "✗"} guard email ${row ? (row.value === allowed ? "matches ALLOWED_EMAIL" : "differs from ALLOWED_EMAIL") : "not set (run pnpm owner:create)"}`,
+        `  ${owner ? "✓" : "✗"} owner row for ALLOWED_EMAIL ${owner ? "exists" : "missing"}`,
       );
+      if (owner) {
+        const clients = await one<{ n: number }>(
+          conn,
+          "select count(*) as n from clients where owner_id = ?",
+          [owner.id],
+        );
+        console.log(`  clients: ${clients?.n}`);
+      }
     }
-
-    const [anon] = await sql`
-      select count(*)::int as n from information_schema.role_table_grants
-      where grantee = 'anon' and table_schema = 'public'`;
-    console.log(`  ${anon?.n === 0 ? "✓" : "✗"} anon role table grants: ${anon?.n}`);
-
-    const [users] = await sql`select count(*)::int as n from auth.users`;
-    console.log(`  auth users: ${users?.n}`);
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     console.log(`✗ ${key} failed: ${msg.replaceAll(url, "<url>")}`);
     process.exitCode = 1;
   } finally {
-    await sql.end({ timeout: 5 });
+    await conn?.end();
   }
 }
 
 async function main() {
   await check("DATABASE_URL");
-  await check("DIRECT_DATABASE_URL");
+  await check("MYSQL_LIVE_URL");
 }
 
 void main();

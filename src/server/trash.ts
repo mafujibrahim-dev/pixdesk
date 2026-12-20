@@ -1,12 +1,21 @@
 import "server-only";
-import { and, eq, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
-import type { PgColumn } from "drizzle-orm/pg-core";
+import { type SQL, and, eq, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
+import type { Column } from "drizzle-orm";
 import { fill, messages } from "@/lib/i18n";
 import { highestSeq } from "@/lib/invoice";
 import { activityLabel } from "@/lib/activity-summary";
 import { formatMoney, type Currency } from "@/lib/money";
 import { formatDuration } from "@/lib/timekeeping";
-import { db, logActivity, owned, schema as s, UserError, type EntityType, type Tx } from "./core";
+import {
+  db,
+  logActivity,
+  owned,
+  schema as s,
+  UserError,
+  type EntityType,
+  type Tx,
+  sqlTime,
+} from "./core";
 import { refreshForPayments } from "./money-status";
 
 /** "1h 30m · Website audit" */
@@ -20,7 +29,7 @@ async function stopTimers(tx: Tx, ownerId: string, where: ReturnType<typeof and>
     .update(s.timeEntries)
     .set({
       endedAt: at,
-      seconds: sql`greatest(0, floor(extract(epoch from (${at.toISOString()}::timestamptz - ${s.timeEntries.startedAt}))))::int`,
+      seconds: sql<number>`greatest(0, timestampdiff(second, ${s.timeEntries.startedAt}, ${sqlTime(at)}))`,
     })
     .where(and(owned(s.timeEntries, ownerId), isNull(s.timeEntries.endedAt), where));
 }
@@ -290,21 +299,18 @@ async function cascade(
   match: "live" | Date,
   value: Date | null,
 ) {
-  const sel = (col: PgColumn) => (match === "live" ? isNull(col) : eq(col, match));
+  const sel = (col: Column) => (match === "live" ? isNull(col) : eq(col, match));
 
   let projectIds: string[] = [];
   let taskIds: string[] = [];
 
   if (type === "client") {
-    projectIds = (
-      await tx
-        .update(s.projects)
-        .set({ deletedAt: value })
-        .where(
-          and(owned(s.projects, ownerId), eq(s.projects.clientId, id), sel(s.projects.deletedAt)),
-        )
-        .returning({ id: s.projects.id })
-    ).map((r) => r.id);
+    projectIds = await moveRows(
+      tx,
+      s.projects,
+      and(owned(s.projects, ownerId), eq(s.projects.clientId, id), sel(s.projects.deletedAt))!,
+      value,
+    );
     await tx
       .update(s.clientNotes)
       .set({ deletedAt: value })
@@ -359,19 +365,12 @@ async function cascade(
           sel(s.timeEntries.deletedAt),
         ),
       );
-    taskIds = (
-      await tx
-        .update(s.tasks)
-        .set({ deletedAt: value })
-        .where(
-          and(
-            owned(s.tasks, ownerId),
-            inArray(s.tasks.projectId, projectIds),
-            sel(s.tasks.deletedAt),
-          ),
-        )
-        .returning({ id: s.tasks.id })
-    ).map((r) => r.id);
+    taskIds = await moveRows(
+      tx,
+      s.tasks,
+      and(owned(s.tasks, ownerId), inArray(s.tasks.projectId, projectIds), sel(s.tasks.deletedAt))!,
+      value,
+    );
     await tx
       .update(s.projectUpdates)
       .set({ deletedAt: value })
@@ -411,6 +410,19 @@ async function cascade(
         ),
       );
   }
+}
+
+/** Sets deleted_at on the rows `where` picks (locked first) and returns their ids. */
+async function moveRows(
+  tx: Tx,
+  table: typeof s.projects | typeof s.tasks,
+  where: SQL,
+  value: Date | null,
+): Promise<string[]> {
+  const rows = await tx.select({ id: table.id }).from(table).where(where).for("update");
+  const ids = rows.map((r) => r.id);
+  if (ids.length) await tx.update(table).set({ deletedAt: value }).where(inArray(table.id, ids));
+  return ids;
 }
 
 export async function softDelete(ownerId: string, type: EntityType, id: string) {
@@ -470,7 +482,7 @@ async function hardDelete(tx: Tx, ownerId: string, type: EntityType, ids: string
   const years =
     type === "invoice" || type === "client"
       ? await tx
-          .selectDistinct({ year: sql<number>`extract(year from ${s.invoices.issueDate})::int` })
+          .selectDistinct({ year: sql<number>`year(${s.invoices.issueDate})`.mapWith(Number) })
           .from(s.invoices)
           .where(
             and(

@@ -8,7 +8,10 @@ import, an installable app).
 ## Requirements
 
 - Node.js 20.18+ (developed on 26 LTS) and pnpm 10
-- A Supabase project (free tier is fine). Use a separate project for development.
+- A MySQL database: MariaDB 10.6+ or MySQL 8 (cPanel's MySQL Databases is fine). Use a separate
+  database for development.
+- For now, a Supabase project for sign-in only (password + TOTP). The app's own sign-in replaces
+  it in step M2 of [docs/plans/mysql-migration.md](docs/plans/mysql-migration.md).
 
 > **Windows:** if PowerShell says "running scripts is disabled", type `pnpm.cmd` instead of `pnpm`.
 
@@ -25,22 +28,22 @@ import, an installable app).
 
    | Variable                                                         | Where to find it                                           |
    | ---------------------------------------------------------------- | ---------------------------------------------------------- |
-   | `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`      | Supabase → Project Settings → API                          |
+   | `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`      | Supabase → Project Settings → API (sign-in, until M2)      |
    | `SUPABASE_SERVICE_ROLE_KEY`                                      | Same page. Server/scripts only; never expose it            |
-   | `DATABASE_URL`                                                   | Database → Connect → Transaction pooler (port 6543)        |
-   | `DIRECT_DATABASE_URL`                                            | Database → Connect → Session pooler or direct (port 5432)  |
+   | `DATABASE_URL`                                                   | `mysql://user:password@host:3306/database` (see below)     |
    | `ALLOWED_EMAIL`                                                  | The only email allowed to sign in                          |
    | `NEXT_PUBLIC_APP_URL`                                            | `http://localhost:3000` locally; your domain in production |
    | `VAULT_KEY`, `VAULT_KEY_VERSION`                                 | Made by `pnpm vault:init` (see below)                      |
    | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `TELEGRAM_MODE` | Optional: `pnpm telegram:init` (see Telegram below)        |
    | `CRON_SECRET`                                                    | Optional: `pnpm cron:init` (see Background jobs below)     |
 
-   Shortcut for the three trickiest values: `pnpm setup:env` asks for the Transaction pooler string
-   (as copied, with `[YOUR-PASSWORD]` in it), your database password and your email, fills in both
-   database URLs, and tests the connection before saving.
+   Shortcut for the database: `pnpm setup:env` (or double-click `scripts\mysql-env.cmd`) asks
+   for the cPanel MySQL user's password, tests the dev and live databases, and saves
+   `MYSQL_DEV_URL`, `MYSQL_LIVE_URL` and, if it isn't MySQL yet, `DATABASE_URL` (= dev). Your PC's
+   address must be allowed in cPanel → Remote MySQL.
 
    **Vault key:** `pnpm vault:init` adds a random `VAULT_KEY` to `.env.local` without printing it.
-   Copy it into your password manager and into Railway. **Without it nobody, including you, can
+   Copy it into your password manager and into the live app's environment. **Without it nobody, including you, can
    read the vault's secrets**, and backups can't bring them back either.
 
 3. **Configure Supabase Auth** (Dashboard → Authentication):
@@ -52,7 +55,7 @@ import, an installable app).
 
    ```bash
    pnpm db:migrate
-   pnpm db:check         # read-only: connections, tables, RLS, guard, owner
+   pnpm db:check         # read-only: connection, utf8mb4, tables, migrations, triggers, owner
    ```
 
 5. **Turn on the sign-up guard** (Authentication → Hooks → _Before User Created_):
@@ -183,20 +186,16 @@ an API key, a webhook (to a receiver inside the test), a lead link and a CSV imp
 "E2E …", and delete them for good afterwards (the test invoice's number is given back, so your
 numbering keeps no gap). The e2e server runs with `TELEGRAM_MODE=off`.
 
-## Deployment (Railway)
+## Deployment
 
-1. New service → Deploy from repo, in the EU West region (close to the Supabase database in
-   Ireland). Railway detects the `Dockerfile`.
-2. Add all variables from `.env.example` (not the E2E ones), including `VAULT_KEY` and
-   `VAULT_KEY_VERSION`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET` and
-   `TELEGRAM_MODE=webhook`. Set `NEXT_PUBLIC_APP_URL` to the live address. Set the three
-   `NEXT_PUBLIC_*` values as **build** variables too, because Next.js bakes them into the browser
-   bundle.
-3. Run migrations from your machine against production: `DIRECT_DATABASE_URL=… pnpm db:migrate`.
-4. Run `pnpm owner:create` once against production (skip it if you keep the same Supabase project).
-5. Add the production URL to Supabase → Authentication → URL Configuration.
-6. On start the server sets the Telegram webhook to `<NEXT_PUBLIC_APP_URL>/api/telegram`; your PC
-   then stops polling. Re-link your chat in Settings → Telegram if you used a different bot locally.
+PixDesk is moving to cPanel "Setup Node.js App" at https://crm.pixgads.com, with its database in
+cPanel MySQL (Railway is dropped). The steps are written in M5 and M6 of
+[docs/plans/mysql-migration.md](docs/plans/mysql-migration.md). On start the live server sets the
+Telegram webhook to `<NEXT_PUBLIC_APP_URL>/api/telegram`; your PC then stops polling.
+
+**Moving data from Supabase** (done once, in M1): `pnpm db:copy-supabase --dry-run`, then
+`pnpm db:copy-supabase`. It reads `SUPABASE_DATABASE_URL` (changing nothing there), copies every
+table into `DATABASE_URL` with the same ids, and compares every value before committing.
 
 ## Backups and restore
 
@@ -217,17 +216,18 @@ pnpm db:restore backups/file.json.gz --replace   # replaces everything; asks you
                                                  # account email and saves the current data first
 ```
 
-It restores into the account for `ALLOWED_EMAIL` (run `pnpm owner:create` first on a new project),
+It restores into the account for `ALLOWED_EMAIL` (run `pnpm owner:create` first on a new database),
 refuses a backup taken on a different database version (run `pnpm db:migrate` first), and checks
 every value inside a transaction before committing. Vault secrets come back readable only with the
-same `VAULT_KEY`. Files from Settings → Data (`.json`) and Storage (`.json.gz`) both work.
+same `VAULT_KEY`. Files from Settings → Data (`.json`) and Storage (`.json.gz`) both work, and so do
+backups taken on Supabase before the move to MySQL.
 
-**Whole database instead:** `pg_dump "$DIRECT_DATABASE_URL" > pixdesk.sql` and
-`psql "$DIRECT_DATABASE_URL" < pixdesk.sql` into an empty database.
+**Whole database instead:** cPanel → phpMyAdmin → Export (or `mysqldump` with the same details
+as `DATABASE_URL`), and Import into an empty database.
 
 **Rotating the vault key:** `pnpm vault:rotate` re-encrypts every secret with a new key and keeps the
 old one as `VAULT_KEY_OLD` in `.env.local`. Save the new key, update all four `VAULT_KEY*` variables
-in Railway, then remove the `_OLD` pair once nothing uses the old key.
+in the live app's environment, then remove the `_OLD` pair once nothing uses the old key.
 
 ## Losing your authenticator
 

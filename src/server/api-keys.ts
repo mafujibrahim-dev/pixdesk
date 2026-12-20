@@ -51,7 +51,7 @@ export async function createApiKey(
     const [row] = await tx
       .insert(k)
       .values({ ownerId, name: v.name, prefix, hash, scopes, expiresAt })
-      .returning({ id: k.id });
+      .$returningId();
     await logActivity(tx, ownerId, {
       entityType: "api_key",
       entityId: row!.id,
@@ -66,12 +66,14 @@ export async function createApiKey(
 
 export async function revokeApiKey(ownerId: string, id: string) {
   await db.transaction(async (tx) => {
+    const where = and(owned(k, ownerId), eq(k.id, id), isNull(k.revokedAt));
     const [row] = await tx
-      .update(k)
-      .set({ revokedAt: new Date() })
-      .where(and(owned(k, ownerId), eq(k.id, id), isNull(k.revokedAt)))
-      .returning({ name: k.name, prefix: k.prefix });
+      .select({ name: k.name, prefix: k.prefix })
+      .from(k)
+      .where(where)
+      .for("update");
     if (!row) throw new UserError(messages.trash.notFound);
+    await tx.update(k).set({ revokedAt: new Date() }).where(where);
     await logActivity(tx, ownerId, {
       entityType: "api_key",
       entityId: id,

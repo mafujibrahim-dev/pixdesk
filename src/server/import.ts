@@ -22,7 +22,7 @@ import { paymentInput, type PaymentInput } from "@/lib/validation/money";
 import { projectInput, type ProjectInput } from "@/lib/validation/project";
 import type { z } from "zod";
 import { clientValues } from "./clients";
-import { db, live, logActivity, schema as s, UserError } from "./core";
+import { db, live, logActivity, schema as s, UserError, matched } from "./core";
 import { reportingCurrency } from "./fx";
 import { refreshForPayments } from "./money-status";
 import { defaultFees, platformProfile } from "./payment-defaults";
@@ -514,7 +514,7 @@ export async function runImport(
     const [batch] = await tx
       .insert(s.importBatches)
       .values({ ownerId, kind: v.kind, fileName: label, imported: chosen.length, skipped })
-      .returning({ id: s.importBatches.id });
+      .$returningId();
     const importBatchId = batch!.id;
 
     if (v.kind === "clients") {
@@ -528,7 +528,7 @@ export async function runImport(
         const out = await tx
           .insert(s.clients)
           .values(rows.slice(i, i + CHUNK))
-          .returning({ id: s.clients.id });
+          .$returningId();
         ids.push(...out.map((o) => o.id));
       }
       const notes = (chosen as Checked<unknown>[])
@@ -598,18 +598,18 @@ export async function listImports(ownerId: string): Promise<ImportBatchItem[]> {
 
 /** Moves every row the import made (and still there) to Trash, the usual way. */
 export async function undoImport(ownerId: string, id: string) {
-  const [batch] = await db
-    .update(s.importBatches)
-    .set({ undoneAt: new Date() })
-    .where(
-      and(
-        live(s.importBatches, ownerId),
-        eq(s.importBatches.id, id),
-        isNull(s.importBatches.undoneAt),
-      ),
-    )
-    .returning();
-  if (!batch) throw new UserError(messages.trash.notFound);
+  const open = and(
+    live(s.importBatches, ownerId),
+    eq(s.importBatches.id, id),
+    isNull(s.importBatches.undoneAt),
+  );
+  const [batch] = await db.select().from(s.importBatches).where(open);
+  // Claimed by compare-and-set, so two clicks never undo twice.
+  if (
+    !batch ||
+    matched(await db.update(s.importBatches).set({ undoneAt: new Date() }).where(open)) !== 1
+  )
+    throw new UserError(messages.trash.notFound);
   const table =
     batch.kind === "clients" ? s.clients : batch.kind === "projects" ? s.projects : s.payments;
   const type =

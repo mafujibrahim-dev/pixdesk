@@ -9,7 +9,16 @@ import { formatRule, nextOccurrence, parseRule } from "@/lib/recurrence";
 import { quickDue } from "@/lib/day";
 import { APP_TZ, localDayBounds, todayKey } from "@/lib/time";
 import type { quickTaskInput, taskInput } from "@/lib/validation/project";
-import { db, live, logActivity, schema as s, UserError, type Tx } from "./core";
+import {
+  db,
+  live,
+  logActivity,
+  schema as s,
+  UserError,
+  type Tx,
+  matched,
+  positionCase,
+} from "./core";
 
 const t = s.tasks;
 type Priority = (typeof s.taskPriority.enumValues)[number];
@@ -65,14 +74,17 @@ export async function listTasks(ownerId: string, where?: SQL): Promise<TaskRow[]
         where,
       ),
     )
-    .orderBy(asc(t.sortOrder), asc(t.dueAt), asc(t.createdAt));
+    // Tasks with no due date last (MySQL would put NULLs first).
+    .orderBy(asc(t.sortOrder), asc(sql`${t.dueAt} is null`), asc(t.dueAt), asc(t.createdAt));
   const ids = rows.map((r) => r.id);
   const counts = ids.length
     ? await db
         .select({
           taskId: s.checklistItems.taskId,
           total: count(),
-          done: sql<number>`count(*) filter (where ${s.checklistItems.done})::int`,
+          done: sql<number>`coalesce(sum(case when ${s.checklistItems.done} then 1 else 0 end), 0)`.mapWith(
+            Number,
+          ),
         })
         .from(s.checklistItems)
         .where(and(live(s.checklistItems, ownerId), inArray(s.checklistItems.taskId, ids)))
@@ -162,7 +174,7 @@ export async function saveTask(ownerId: string, v: z.output<typeof taskInput>) {
           status: v.status,
           sortOrder: await nextSort(tx, ownerId, projectId),
         })
-        .returning({ id: t.id });
+        .$returningId();
       await logActivity(tx, ownerId, {
         entityType: "task",
         entityId: row!.id,
@@ -198,7 +210,7 @@ export async function saveTask(ownerId: string, v: z.output<typeof taskInput>) {
 
 async function nextSort(tx: Tx, ownerId: string, projectId: string | null) {
   const [row] = await tx
-    .select({ max: sql<number>`coalesce(max(${t.sortOrder}), -1)::int` })
+    .select({ max: sql<number>`coalesce(max(${t.sortOrder}), -1)`.mapWith(Number) })
     .from(t)
     .where(and(live(t, ownerId), projectId ? eq(t.projectId, projectId) : isNull(t.projectId)));
   return (row?.max ?? -1) + 1;
@@ -240,7 +252,7 @@ async function applyStatus(tx: Tx, ownerId: string, before: typeof t.$inferSelec
           recurrenceRule: before.recurrenceRule,
           sortOrder: before.sortOrder,
         })
-        .returning({ id: t.id });
+        .$returningId();
       // The series continues on the new task; this one is a finished occurrence.
       await tx.update(t).set({ isRecurring: false }).where(eq(t.id, before.id));
       const items = await tx
@@ -289,7 +301,7 @@ export async function quickAddTask(ownerId: string, v: z.output<typeof quickTask
         myDayOn: todayKey(),
         sortOrder: await nextSort(tx, ownerId, projectId),
       })
-      .returning({ id: t.id });
+      .$returningId();
     await logActivity(tx, ownerId, {
       entityType: "task",
       entityId: row!.id,
@@ -305,20 +317,16 @@ export async function pinTask(ownerId: string, id: string, pinned: boolean) {
   const res = await db
     .update(t)
     .set({ myDayOn: pinned ? todayKey() : null })
-    .where(and(live(t, ownerId), eq(t.id, id)))
-    .returning({ id: t.id });
-  if (!res.length) throw new UserError(messages.trash.notFound);
+    .where(and(live(t, ownerId), eq(t.id, id)));
+  if (!matched(res)) throw new UserError(messages.trash.notFound);
 }
 
 export async function reorderTasks(ownerId: string, orderedIds: string[]) {
   if (!orderedIds.length) return;
-  await db.execute(sql`
-    update ${t} set sort_order = o.pos
-    from unnest(ARRAY[${sql.join(
-      orderedIds.map((id) => sql`${id}`),
-      sql`,`,
-    )}]::uuid[]) with ordinality as o(id, pos)
-    where ${t.id} = o.id and ${t.ownerId} = ${ownerId} and ${t.deletedAt} is null`);
+  await db
+    .update(t)
+    .set({ sortOrder: positionCase(t.id, orderedIds) })
+    .where(and(live(t, ownerId), inArray(t.id, orderedIds)));
 }
 
 /* Checklists */
@@ -364,7 +372,7 @@ export async function addChecklistItem(
   const c = s.checklistItems;
   await db.transaction(async (tx) => {
     const [max] = await tx
-      .select({ m: sql<number>`coalesce(max(${c.sortOrder}), -1)::int` })
+      .select({ m: sql<number>`coalesce(max(${c.sortOrder}), -1)`.mapWith(Number) })
       .from(c)
       .where(
         and(live(c, ownerId), v.taskId ? eq(c.taskId, v.taskId) : eq(c.projectId, v.projectId)),
@@ -378,7 +386,7 @@ export async function addChecklistItem(
         text: v.text,
         sortOrder: (max?.m ?? -1) + 1,
       })
-      .returning({ id: c.id });
+      .$returningId();
     await logActivity(tx, ownerId, {
       entityType: "checklist",
       entityId: row!.id,
@@ -392,12 +400,14 @@ export async function addChecklistItem(
 export async function toggleChecklistItem(ownerId: string, id: string, done: boolean) {
   const c = s.checklistItems;
   await db.transaction(async (tx) => {
+    const where = and(live(c, ownerId), eq(c.id, id));
     const [row] = await tx
-      .update(c)
-      .set({ done })
-      .where(and(live(c, ownerId), eq(c.id, id)))
-      .returning({ id: c.id, text: c.text, projectId: c.projectId, taskId: c.taskId });
+      .select({ id: c.id, text: c.text, projectId: c.projectId, taskId: c.taskId })
+      .from(c)
+      .where(where)
+      .for("update");
     if (!row) throw new UserError(messages.trash.notFound);
+    await tx.update(c).set({ done }).where(where);
     await logActivity(tx, ownerId, {
       entityType: "checklist",
       entityId: id,

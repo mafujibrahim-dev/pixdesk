@@ -17,7 +17,7 @@ import {
   type VaultKey,
 } from "@/lib/vault-crypto";
 import type { z } from "zod";
-import { db, live, logActivity, schema as s, UserError, type ActionResult } from "./core";
+import { db, live, logActivity, schema as s, UserError, type ActionResult, matched } from "./core";
 
 const t = messages.vault;
 const UNLOCK_MS = 5 * 60_000;
@@ -61,12 +61,17 @@ export async function listVault(ownerId: string, clientId: string): Promise<Vaul
       grantedOn: v.grantedOn,
       revokedOn: v.revokedOn,
       secretLabel: v.secretLabel,
-      hasSecret: sql<boolean>`${v.secretCipher} is not null`,
-      hasNotes: sql<boolean>`${v.notesCipher} is not null`,
+      hasSecret: sql<boolean>`${v.secretCipher} is not null`.mapWith((x) => Number(x) === 1),
+      hasNotes: sql<boolean>`${v.notesCipher} is not null`.mapWith((x) => Number(x) === 1),
     })
     .from(v)
     .where(and(live(v, ownerId), eq(v.clientId, clientId)))
-    .orderBy(sql`${v.revokedOn} is not null`, desc(v.grantedOn), v.platform);
+    .orderBy(
+      sql`${v.revokedOn} is not null`,
+      desc(sql`${v.grantedOn} is null`),
+      desc(v.grantedOn),
+      v.platform,
+    );
   return rows.map((r) => ({ ...r, platform: r.platform as VaultPlatform }));
 }
 
@@ -99,12 +104,11 @@ export async function saveVault(ownerId: string, v: z.output<typeof vaultInput>)
 
   return db.transaction(async (tx) => {
     if (v.id) {
-      const [row] = await tx
+      const res = await tx
         .update(s.vaultEntries)
         .set({ ...base, ...ciphers, updatedAt: new Date() })
-        .where(and(live(s.vaultEntries, ownerId), eq(s.vaultEntries.id, v.id)))
-        .returning({ id: s.vaultEntries.id });
-      if (!row) throw new UserError(messages.errors.generic);
+        .where(and(live(s.vaultEntries, ownerId), eq(s.vaultEntries.id, v.id)));
+      if (!matched(res)) throw new UserError(messages.errors.generic);
       await logActivity(tx, ownerId, {
         entityType: "vault",
         entityId: id,

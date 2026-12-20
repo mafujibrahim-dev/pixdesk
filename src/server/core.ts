@@ -1,6 +1,6 @@
 import "server-only";
 import { and, eq, isNull, sql, type SQL } from "drizzle-orm";
-import type { PgColumn } from "drizzle-orm/pg-core";
+import type { Column } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { after } from "next/server";
 import type { z } from "zod";
@@ -19,12 +19,61 @@ export type ActionResult<T = undefined> =
   { ok: true; data: T } | { ok: false; error: string; fieldErrors?: Record<string, string> };
 
 /** Rows that belong to the owner and are not in Trash. Drizzle bypasses RLS: always use this. */
-export function live(table: { ownerId: PgColumn; deletedAt: PgColumn }, ownerId: string): SQL {
+export function live(table: { ownerId: Column; deletedAt: Column }, ownerId: string): SQL {
   return and(eq(table.ownerId, ownerId), isNull(table.deletedAt))!;
 }
 
+/**
+ * Rows an UPDATE or DELETE matched. mysql2 counts matched rows (not only changed ones), like
+ * Postgres, so compare-and-set claims can check for 1.
+ */
+export function matched(result: unknown): number {
+  const header = Array.isArray(result) ? result[0] : result;
+  return (header as { affectedRows?: number } | undefined)?.affectedRows ?? 0;
+}
+
+/** MySQL's duplicate-key error (1062), possibly wrapped by Drizzle. */
+export function isDuplicate(err: unknown): boolean {
+  const e = err as { errno?: number; cause?: { errno?: number } } | undefined;
+  return e?.errno === 1062 || e?.cause?.errno === 1062;
+}
+
+/** Runs an insert; false when a unique key says the row is already there (a claim lost). */
+export async function insertOnce(insert: PromiseLike<unknown>): Promise<boolean> {
+  try {
+    await insert;
+    return true;
+  } catch (err) {
+    if (isDuplicate(err)) return false;
+    throw err;
+  }
+}
+
+/** For batch inserts that skip rows already there: ON DUPLICATE KEY UPDATE that changes nothing. */
+export const keepExisting = { set: { id: sql`id` } } as const;
+
+/** A moment as a MySQL DATETIME(3) literal (UTC), for raw `sql` templates. */
+export function sqlTime(d: Date) {
+  return sql`${d.toISOString().slice(0, 23).replace("T", " ")}`;
+}
+
+/** CASE that maps each id to its 1-based position: `set sort_order = positionCase(t.id, ids)`. */
+export function positionCase(col: Column, ids: string[]) {
+  return sql<number>`case ${col} ${sql.join(
+    ids.map((id, i) => sql`when ${id} then ${i + 1}`),
+    sql` `,
+  )} end`;
+}
+
+let lastEventMs = 0;
+/** Strictly increasing times, so webhook events from one transaction keep their order. */
+export function eventTime(): Date {
+  lastEventMs = Math.max(Date.now(), lastEventMs + 1);
+  return new Date(lastEventMs);
+}
+
 /** Owned rows, including ones in Trash. */
-export function owned(table: { ownerId: PgColumn }, ownerId: string): SQL {
+export function owned(table: { ownerId: Column }, ownerId: string): SQL {
   return eq(table.ownerId, ownerId);
 }
 
@@ -86,8 +135,8 @@ export async function logActivity(
       entityType: entry.entityType,
       entityId: entry.entityId,
       previous: event.previous,
-      // now() is the same for every row in a transaction; this keeps events in order.
-      createdAt: sql`clock_timestamp()`,
+      // Several events can come from one transaction within a millisecond; this keeps their order.
+      createdAt: eventTime(),
     });
   }
 }
