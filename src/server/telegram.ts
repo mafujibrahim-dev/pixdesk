@@ -105,6 +105,42 @@ async function tg<T = unknown>(method: string, params: Record<string, unknown> =
   return body.result as T;
 }
 
+/** Sends a file (sendDocument; Telegram takes up to 50 MB from bots). */
+export async function sendFile(chatId: string, name: string, bytes: Uint8Array, caption: string) {
+  const token = serverEnv.TELEGRAM_BOT_TOKEN;
+  if (!token) throw new UserError(t.notConfigured);
+  const form = new FormData();
+  form.set("chat_id", chatId);
+  form.set("caption", caption);
+  form.set("parse_mode", "HTML");
+  form.set(
+    "document",
+    new Blob([new Uint8Array(bytes)], { type: "application/octet-stream" }),
+    name,
+  );
+  const base = serverEnv.TELEGRAM_API_URL ?? "https://api.telegram.org";
+  let res: Response;
+  try {
+    res = await fetch(`${base}/bot${token}/sendDocument`, {
+      method: "POST",
+      body: form,
+      signal: AbortSignal.timeout(60_000),
+    });
+  } catch (err) {
+    throw new TelegramError(
+      0,
+      (err as Error).name === "TimeoutError" ? "timed out" : "network error",
+    );
+  }
+  const body = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    error_code?: number;
+    description?: string;
+  };
+  if (!body.ok)
+    throw new TelegramError(body.error_code ?? res.status, body.description ?? "failed");
+}
+
 type Button = { text: string; url?: string; callback_data?: string };
 
 async function send(chatId: string, html: string, buttons: Button[][] = []) {
@@ -154,6 +190,7 @@ export async function telegramStatus(ownerId: string) {
       alerts: st.telegramAlerts,
       quiet: st.telegramQuiet,
       digestSentOn: st.digestSentOn,
+      offsiteSentOn: st.offsiteSentOn,
     })
     .from(st)
     .where(eq(st.ownerId, ownerId));
@@ -167,6 +204,7 @@ export async function telegramStatus(ownerId: string) {
     alerts: row?.alerts ?? [],
     quiet: row?.quiet ?? true,
     digestSentOn: row?.digestSentOn ?? null,
+    offsiteSentOn: row?.offsiteSentOn ?? null,
   };
 }
 

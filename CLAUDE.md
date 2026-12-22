@@ -8,7 +8,8 @@ show a plan and wait for "go" before each phase.
 - Next.js 15 App Router, TypeScript strict (`noUncheckedIndexedAccess` on), pnpm
 - MySQL (MariaDB 10.11 on cPanel): Drizzle `mysql-core` + `mysql2`, migrations in `drizzle/`.
   Sign-in is the app's own (since M2): bcrypt password + TOTP codes + a sessions table behind a
-  signed cookie. Supabase is used only for backup files in Storage, until M3 (`docs/plans/mysql-migration.md`)
+  signed cookie. Backups are files in `BACKUP_DIR`. No Supabase in the app since M3
+  (`docs/plans/mysql-migration.md`)
 - Tailwind v4 + shadcn/ui (new-york, neutral), lucide icons, next-themes
 - Zod v4 for every form/API input. Vitest (unit), Playwright (e2e)
 - Hosting: cPanel "Setup Node.js App" (Node 22) at crm.pixgads.com, set up in M5. Railway was
@@ -16,27 +17,28 @@ show a plan and wait for "go" before each phase.
 
 ## Commands
 
-| Task                      | Command                                                             |
-| ------------------------- | ------------------------------------------------------------------- |
-| Dev server                | `pnpm dev`                                                          |
-| Unit tests                | `pnpm test`                                                         |
-| E2E tests                 | `pnpm test:e2e` (needs `.env.test.local` for signed-in tests)       |
-| Types / lint              | `pnpm typecheck`, `pnpm lint`                                       |
-| New migration from schema | `pnpm db:generate`                                                  |
-| Custom SQL migration      | `pnpm drizzle-kit generate --custom --name=<name>`                  |
-| Apply migrations          | `pnpm db:migrate`                                                   |
-| Fill MySQL URLs           | `pnpm setup:env`, or double-click `scripts/mysql-env.cmd`           |
-| Check DB setup            | `pnpm db:check` (read-only; never prints secrets)                   |
-| Supabase → MySQL (once)   | `pnpm db:copy-supabase [--dry-run]` (done in M1)                    |
-| Account / new password    | `pnpm owner:create`, or double-click `scripts/create-account.cmd`   |
-| Lost phone (2FA reset)    | double-click `scripts/reset-2fa.cmd` (`pnpm owner:reset-2fa`)       |
-| Sign-in from Supabase     | `pnpm auth:copy-supabase [--dry-run]` (done in M2)                  |
-| Fake data                 | `pnpm db:seed` (`--reset` to replace), `pnpm db:unseed` to remove   |
-| E2E sign-in (one time)    | double-click `scripts/setup-e2e.cmd` (`remove-e2e.cmd` undoes it)   |
-| Vault key                 | `pnpm vault:init` (adds VAULT_KEY, never prints it), `vault:rotate` |
-| Local backup / restore    | `pnpm db:backup`, `pnpm db:restore <file> [--dry-run\|--replace]`   |
-| Telegram bot token        | double-click `scripts/telegram-init.cmd` (or `pnpm telegram:init`)  |
-| Cron secret (optional)    | `pnpm cron:init` (adds CRON_SECRET for `POST /api/cron`)            |
+| Task                       | Command                                                             |
+| -------------------------- | ------------------------------------------------------------------- |
+| Dev server                 | `pnpm dev`                                                          |
+| Unit tests                 | `pnpm test`                                                         |
+| E2E tests                  | `pnpm test:e2e` (needs `.env.test.local` for signed-in tests)       |
+| Types / lint               | `pnpm typecheck`, `pnpm lint`                                       |
+| New migration from schema  | `pnpm db:generate`                                                  |
+| Custom SQL migration       | `pnpm drizzle-kit generate --custom --name=<name>`                  |
+| Apply migrations           | `pnpm db:migrate`                                                   |
+| Fill MySQL URLs            | `pnpm setup:env`, or double-click `scripts/mysql-env.cmd`           |
+| Check DB setup             | `pnpm db:check` (read-only; never prints secrets)                   |
+| Supabase → MySQL (once)    | `pnpm db:copy-supabase [--dry-run]` (done in M1)                    |
+| Account / new password     | `pnpm owner:create`, or double-click `scripts/create-account.cmd`   |
+| Lost phone (2FA reset)     | double-click `scripts/reset-2fa.cmd` (`pnpm owner:reset-2fa`)       |
+| Sign-in from Supabase      | `pnpm auth:copy-supabase [--dry-run]` (done in M2)                  |
+| Backup files from Supabase | `pnpm backups:copy-supabase [--dry-run]` (done in M3)               |
+| Fake data                  | `pnpm db:seed` (`--reset` to replace), `pnpm db:unseed` to remove   |
+| E2E sign-in (one time)     | double-click `scripts/setup-e2e.cmd` (`remove-e2e.cmd` undoes it)   |
+| Vault key                  | `pnpm vault:init` (adds VAULT_KEY, never prints it), `vault:rotate` |
+| Local backup / restore     | `pnpm db:backup`, `pnpm db:restore <file> [--dry-run\|--replace]`   |
+| Telegram bot token         | double-click `scripts/telegram-init.cmd` (or `pnpm telegram:init`)  |
+| Cron secret (optional)     | `pnpm cron:init` (adds CRON_SECRET for `POST /api/cron`)            |
 
 ## This machine (Windows)
 
@@ -74,7 +76,8 @@ show a plan and wait for "go" before each phase.
   `invoice.ts`, `recurring.ts` (monthly runs), `analytics.ts`, `timekeeping.ts`, `hourly.ts`,
   `revisions.ts`, `templates.ts`, `calendar.ts` (ranges, deadline reminder rule), `vault-crypto.ts`
   (AES-256-GCM, unlock cookie), `backup-format.ts` (table order, CSV rules), `backup-rows.ts`
-  (portable rows: ISO times, parsed JSON, exact money; both databases), Phase 4: `api-keys.ts`
+  (portable rows: ISO times, parsed JSON, exact money; both databases), `backup-files.ts` (folder
+  names, path check, keep rule), `backup-crypto.ts` (encrypted off-site copy), Phase 4: `api-keys.ts`
   - `api-scopes.ts` (browser-safe), `api-format.ts`, `api-routes.ts` (endpoint table), `webhooks.ts`
   - `webhook-events.ts` (activity → event, signing, retries), `lead-inbox.ts`, `ics.ts`,
     `telegram.ts` (commands, digest), `csv-parse.ts`, `import.ts`; pure, unit-tested.
@@ -137,6 +140,12 @@ show a plan and wait for "go" before each phase.
 - **Backups:** a new owner-scoped table must be added to `BACKUP_TABLES` (parents first); a unit
   test fails otherwise. Daily backup claims `settings.backup_taken_on` by compare-and-set. Rows go
   through `backup-rows.ts`; files are version 2 (MySQL), version 1 (Postgres) still restores.
+  Files live in `BACKUP_DIR` as `<owner id>/<time>-<kind>.json.gz` (`backup-files.ts`: names, the
+  path check, keep rule = newest 30 + first of each month for 12 months); written to a temp name,
+  then renamed. In production without `BACKUP_DIR`: no backups (a folder in the app would be wiped by
+  a deploy). The weekly off-site copy (`server/offsite.ts`, from the scheduler) is the newest
+  backup sealed with `backup-crypto.ts` (key derived from VAULT_KEY) and sent by Telegram
+  `sendDocument`, claimed per week on `settings.offsite_sent_on`.
 - **Sign-in data** (`auth_factors`, `sessions`, `AUTH_TABLES`): never in backups, copies or restores.
   Authenticator keys are stored encrypted (AAD `<factor id>:totp`); a code is spent by
   compare-and-set on `last_used_step` (works once). Session tokens are stored as SHA-256 only; a
@@ -234,3 +243,10 @@ show a plan and wait for "go" before each phase.
   (11 on 2026-12-22). Pruning now has a limit and is best-effort. Restore accepts a backup older than
   the database. Sign-in steps became plain form POSTs to route handlers: as server actions
   (cookie + redirect) they left Next's router stuck for the next click. Unit 238, e2e 11/11 desktop.
+- 2026-12-22 M3 done: backups are files in `BACKUP_DIR` (PC: `backups/app`), kept as the newest 30 +
+  the first of each month for a year; Settings → Data unchanged (shows a file that isn't here).
+  Weekly off-site copy: the newest backup, AES-256-GCM with a key derived from VAULT_KEY, sent by
+  the Telegram bot (tested end to end against a stand-in API; starts when the bot is linked, M6).
+  `db:restore` reads the encrypted copies and `--dry-run` works on an account with data.
+  `backups:copy-supabase` copied the 5 real backup files (the 11 bug copies of 2026-12-22 skipped).
+  `@supabase/supabase-js` removed; the app no longer uses Supabase. Migration 0004.

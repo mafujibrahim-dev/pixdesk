@@ -849,12 +849,13 @@ export const en = {
       "Every row exactly as stored, vault secrets still encrypted. This is the file a restore uses.",
     backupsTitle: "Daily backups",
     backupsBody:
-      "Taken the first time you open PixDesk each day, saved in a private Supabase Storage bucket. The newest 30 are kept.",
+      "Taken the first time you open PixDesk each day, kept in a private folder on the server. The newest 30 are kept, plus the first of each month for a year.",
     backupNow: "Back up now",
     backedUp: "Backup saved",
     noBackups: "No backups yet. The first one is taken today, or now if you like.",
     unavailable:
-      "Daily backups need SUPABASE_SERVICE_ROLE_KEY on the server. Downloads above still work.",
+      "Daily backups need BACKUP_DIR (a private folder) on the server. Downloads above still work.",
+    missing: "File not on this server",
     kinds: { auto: "Daily", manual: "Manual" },
     rows: "{n} rows",
     download: "Download",
@@ -1057,6 +1058,16 @@ export const en = {
     thanksBody: "Your message has been sent. We'll get back to you soon.",
   },
   telegram: {
+    offsiteTitle: "Weekly backup copy",
+    offsiteBody:
+      "Once a week the bot sends you the newest backup, encrypted with your VAULT_KEY, so a lost hosting account doesn't lose your data. Keep the files; restore one with pnpm db:restore on your PC.",
+    offsiteLast: "Last sent {date}.",
+    offsiteNever: "Not sent yet.",
+    offsiteNow: "Send a backup copy now",
+    offsiteSent: "Backup copy sent to your chat.",
+    offsiteNoBackup: "There's no backup to send yet. Take one in Settings → Data.",
+    offsiteCaption:
+      "🗄 PixDesk backup of {date}, encrypted with your VAULT_KEY. Keep this file: restore it with <code>pnpm db:restore</code> on your PC.",
     title: "Telegram",
     settingsBody: "A 9:00 digest, instant alerts and quick commands from your phone.",
     notConfigured:

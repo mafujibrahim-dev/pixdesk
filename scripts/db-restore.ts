@@ -1,12 +1,14 @@
 /**
  * pnpm db:backup [file]                 Saves a backup of your account to a local file
  *                                       (default: backups/pixdesk-backup-<time>.json.gz).
- * pnpm db:restore <file>                Restores a backup (.json or .json.gz) into an account
- *                                       that has no clients, projects or money yet.
+ * pnpm db:restore <file>                Restores a backup (.json, .json.gz, or the weekly
+ *                                       encrypted copy .json.gz.enc) into an account that has no
+ *                                       clients, projects or money yet.
  * pnpm db:restore <file> --replace      Replaces everything in the account. Asks you to type the
  *                                       account email and saves a local backup first.
- * pnpm db:restore <file> --dry-run      Does the whole restore in a transaction, checks the
- *                                       counts, then rolls back. Changes nothing.
+ * pnpm db:restore <file> --dry-run      Does the whole restore in a transaction (replacing what
+ *                                       is there, if anything), checks every value, then rolls
+ *                                       back. Changes nothing, on any account.
  *
  * The account is the one for ALLOWED_EMAIL. Vault secrets come back encrypted: the same
  * VAULT_KEY is needed to read them. Backups taken on Postgres (version 1) restore here too.
@@ -57,7 +59,8 @@ async function restoreCmd(path: string, replace: boolean, dryRun: boolean) {
               "Run pnpm db:migrate first.",
       );
     }
-    if ((await rowsInUse(pool, owner.id)) > 0 && !replace) {
+    // A dry run always rolls back, so it may replace what's there to test the whole restore.
+    if (!dryRun && !replace && (await rowsInUse(pool, owner.id)) > 0) {
       throw new Error(
         "This account already has data. Use --replace to replace everything (a backup is saved first), " +
           "or --dry-run to test.",

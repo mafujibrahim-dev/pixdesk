@@ -87,11 +87,15 @@ export function DataSettings({
                   {t.kinds[b.kind as keyof typeof t.kinds] ?? b.kind} ·{" "}
                   {fill(t.rows, { n: b.rows })} · {size(b.sizeBytes)}
                 </span>
-                <Button asChild size="sm" variant="ghost" className="ml-auto h-7">
-                  <a href={`/settings/data/backups/${b.id}`} download>
-                    <Download /> {t.download}
-                  </a>
-                </Button>
+                {b.present ? (
+                  <Button asChild size="sm" variant="ghost" className="ml-auto h-7">
+                    <a href={`/settings/data/backups/${b.id}`} download>
+                      <Download /> {t.download}
+                    </a>
+                  </Button>
+                ) : (
+                  <span className="text-muted-foreground ml-auto text-xs">{t.missing}</span>
+                )}
               </li>
             ))}
           </ul>

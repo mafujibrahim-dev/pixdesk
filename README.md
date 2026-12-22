@@ -10,9 +10,9 @@ import, an installable app).
 - Node.js 20.18+ (developed on 26 LTS) and pnpm 10
 - A MySQL database: MariaDB 10.6+ or MySQL 8 (cPanel's MySQL Databases is fine). Use a separate
   database for development.
-- Sign-in is the app's own: password plus a 6-digit code from an authenticator app. Until step M3
-  of [docs/plans/mysql-migration.md](docs/plans/mysql-migration.md), the daily backup files still go
-  to a Supabase Storage bucket (optional).
+- Sign-in is the app's own: password plus a 6-digit code from an authenticator app. Backups are
+  files in a private folder. Nothing else is needed (no Supabase since step M3 of
+  [docs/plans/mysql-migration.md](docs/plans/mysql-migration.md)).
 
 > **Windows:** if PowerShell says "running scripts is disabled", type `pnpm.cmd` instead of `pnpm`.
 
@@ -33,7 +33,7 @@ import, an installable app).
    | `ALLOWED_EMAIL`                                                  | The only email allowed to sign in                          |
    | `NEXT_PUBLIC_APP_URL`                                            | `http://localhost:3000` locally; your domain in production |
    | `VAULT_KEY`, `VAULT_KEY_VERSION`                                 | Required. Made by `pnpm vault:init` (see below)            |
-   | `NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`          | Optional, backup files only, until M3 (Supabase → API)     |
+   | `BACKUP_DIR`                                                     | Folder for backups (server: outside the website and app)   |
    | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `TELEGRAM_MODE` | Optional: `pnpm telegram:init` (see Telegram below)        |
    | `CRON_SECRET`                                                    | Optional: `pnpm cron:init` (see Background jobs below)     |
 
@@ -197,17 +197,26 @@ table into `DATABASE_URL` with the same ids, and compares every value before com
 ## Backups and restore
 
 **Automatic:** the first time you open PixDesk each day (Dhaka time) it saves a gzipped JSON
-backup of all your data to a private Supabase Storage bucket named `backups`, and keeps the newest 30. Settings → Data lists them with **Download**, has **Back up now**, and downloads everything as
-CSVs (one per table, for spreadsheets) or as the JSON backup. Backups need
-`SUPABASE_SERVICE_ROLE_KEY` on the server. Vault secrets stay encrypted in every backup and are left
-out of the CSVs.
+backup of all your data in the folder `BACKUP_DIR` (on your PC without it: `backups/app`, which
+git ignores). It keeps the newest 30, plus the first backup of each month for a year. On the server,
+put the folder outside the website and the app folder (for example
+`/home/<cPanel user>/pixdesk-backups`), so nobody can open it from a browser and a deploy never
+touches it; without `BACKUP_DIR` the live app takes no backups. Settings → Data lists them with
+**Download**, has **Back up now**, and downloads everything as CSVs (one per table, for
+spreadsheets) or as the JSON backup. Vault secrets stay encrypted in every backup and are left out
+of the CSVs.
+
+**Off-site copy:** once a week the Telegram bot sends the newest backup to your chat, encrypted
+with `VAULT_KEY` (`.json.gz.enc`), so losing the hosting account doesn't lose your data and
+Telegram can't read it. Settings → Telegram shows when it last went and has **Send a backup copy
+now**. Keep those files; `pnpm db:restore` reads them directly.
 
 **Local backup:** `pnpm db:backup` saves one to `backups/` (git-ignored) on this computer.
 
 **Restore** (from your computer, because it replaces data):
 
 ```bash
-pnpm db:restore backups/file.json.gz --dry-run   # checks everything, changes nothing
+pnpm db:restore backups/file.json.gz --dry-run   # checks everything, changes nothing (any account)
 pnpm db:restore backups/file.json.gz             # into an account with no clients/projects/money yet
 pnpm db:restore backups/file.json.gz --replace   # replaces everything; asks you to type the
                                                  # account email and saves the current data first
@@ -216,8 +225,12 @@ pnpm db:restore backups/file.json.gz --replace   # replaces everything; asks you
 It restores into the account for `ALLOWED_EMAIL` (run `pnpm owner:create` first on a new database),
 refuses a backup newer than the database (run `pnpm db:migrate` first), and checks
 every value inside a transaction before committing. Vault secrets come back readable only with the
-same `VAULT_KEY`. Files from Settings → Data (`.json`) and Storage (`.json.gz`) both work, and so do
-backups taken on Supabase before the move to MySQL.
+same `VAULT_KEY`. Files from Settings → Data (`.json`, `.json.gz`) and the weekly Telegram copy
+(`.json.gz.enc`, read with the `VAULT_KEY` in `.env.local`) all work, and so do backups taken on
+Supabase before the move to MySQL. The live site has no terminal: restore from your PC against the
+live database (cPanel → Remote MySQL lets this PC in for a moment).
+
+**Moving the old backup files from Supabase** (done once, in M3): `pnpm backups:copy-supabase`.
 
 **Whole database instead:** cPanel → phpMyAdmin → Export (or `mysqldump` with the same details
 as `DATABASE_URL`), and Import into an empty database.

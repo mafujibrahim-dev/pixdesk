@@ -2,7 +2,9 @@
 
 import { z } from "zod";
 import { ALERT_KINDS } from "@/lib/telegram";
+import { todayKey } from "@/lib/time";
 import { action } from "../core";
+import { offsiteNow } from "../offsite";
 import {
   maybeSendDigest,
   saveTelegramSettings,
@@ -23,6 +25,11 @@ export async function unlinkTelegramAction() {
 
 export async function telegramTestAction() {
   return action(none, {}, (_v, ownerId) => sendTestMessage(ownerId), { revalidate: false });
+}
+
+/** Sends the encrypted backup copy to your chat now. */
+export async function offsiteNowAction() {
+  return action(none, {}, (_v, ownerId) => offsiteNow(ownerId, todayKey()));
 }
 
 export async function digestNowAction() {

@@ -1,5 +1,7 @@
 import "server-only";
-import { createClient as createSupabase } from "@supabase/supabase-js";
+import { randomUUID } from "node:crypto";
+import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { dirname, resolve, sep } from "node:path";
 import { and, desc, eq, isNull, lt, or, sql } from "drizzle-orm";
 import { gunzipSync, gzipSync, strToU8, zipSync } from "fflate";
 import {
@@ -10,13 +12,16 @@ import {
   toCsv,
   type BackupFile,
 } from "@/lib/backup-format";
+import {
+  backupFileName,
+  backupPath,
+  backupsToKeep,
+  isOwnBackupPath,
+  resolveBackupDir,
+} from "@/lib/backup-files";
 import { portableRow, storedColumns } from "@/lib/backup-rows";
-import { publicEnv } from "@/lib/env";
 import { serverEnv } from "@/lib/server-env";
 import { db, schema as s, matched } from "./core";
-
-const BUCKET = "backups";
-const KEEP = 30;
 
 /** Every row of yours, exactly as stored (vault values stay ciphertext). */
 export async function buildBackup(ownerId: string, now = new Date()): Promise<BackupFile> {
@@ -63,68 +68,69 @@ export async function buildCsvZip(ownerId: string): Promise<Uint8Array> {
   return zipSync(entries, { level: 6 });
 }
 
-/* ------------------------------ Storage backups ------------------------------ */
+/* ------------------------------ Backup files ------------------------------ */
 
-function storage() {
-  const key = serverEnv.SUPABASE_SERVICE_ROLE_KEY;
-  const url = publicEnv.NEXT_PUBLIC_SUPABASE_URL;
-  if (!key || !url) return null;
-  return createSupabase(url, key, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  }).storage;
+/** The backup folder, or null when backups are off (production without BACKUP_DIR). */
+export function backupDir(): string | null {
+  return resolveBackupDir(
+    serverEnv.BACKUP_DIR,
+    process.env.NODE_ENV === "production",
+    process.cwd(),
+  );
 }
 
-export const backupsAvailable = () =>
-  Boolean(serverEnv.SUPABASE_SERVICE_ROLE_KEY && publicEnv.NEXT_PUBLIC_SUPABASE_URL);
+export const backupsAvailable = () => backupDir() !== null;
 
-async function ensureBucket(st: NonNullable<ReturnType<typeof storage>>) {
-  const { data } = await st.getBucket(BUCKET);
-  if (data) {
-    if (data.public) throw new Error("The backups bucket must be private");
-    return;
-  }
-  const { error } = await st.createBucket(BUCKET, { public: false });
-  if (error && !/already exists/i.test(error.message)) throw error;
+/** The file for a stored path, or null when the path isn't one of this owner's backups. */
+function fileFor(ownerId: string, path: string): string | null {
+  const dir = backupDir();
+  if (!dir || !isOwnBackupPath(path, ownerId)) return null;
+  const full = resolve(dir, ...path.split("/"));
+  // Belt and braces: whatever the path says, the file has to be inside the folder.
+  return full.startsWith(dir + sep) ? full : null;
 }
 
-/** Writes a gzipped JSON backup to the private bucket and keeps the newest 30. */
+/** Writes a gzipped JSON backup to the folder and tidies up (see backupsToKeep). */
 export async function takeBackup(ownerId: string, kind: "auto" | "manual", now = new Date()) {
-  const st = storage();
-  if (!st) throw new Error("SUPABASE_SERVICE_ROLE_KEY is not set");
-  await ensureBucket(st);
+  const dir = backupDir();
+  if (!dir) throw new Error("BACKUP_DIR is not set");
   const file = await buildBackup(ownerId, now);
   const body = gzipSync(strToU8(backupJson(file)), { level: 6 });
-  const path = `${ownerId}/${file.takenAt.replace(/[:.]/g, "-")}-${kind}.json.gz`;
-  const { error } = await st.from(BUCKET).upload(path, body, {
-    contentType: "application/gzip",
-    upsert: false,
-  });
-  if (error) throw error;
+  const path = backupPath(ownerId, backupFileName(file.takenAt, kind));
+  const full = fileFor(ownerId, path)!;
+  // Only your cPanel user can read the folder. A file is written under a temporary name and
+  // renamed when complete, so a half-written one never shows up.
+  await mkdir(dirname(full), { recursive: true, mode: 0o700 });
+  const temp = `${full}.${randomUUID()}.tmp`;
+  await writeFile(temp, body, { mode: 0o600, flag: "wx" });
+  await rename(temp, full);
   const [row] = await db
     .insert(s.backups)
     .values({ ownerId, kind, path, sizeBytes: body.length, rowCounts: file.counts })
     .$returningId();
 
-  // Keep the newest 30. Backup files are copies, not your data, so old ones are removed for good.
+  // Backup files are copies, not your data: the ones not kept are removed for good.
   // The backup is saved by now: if tidying up fails, it's tried again next time, and the
   // backup still counts (otherwise every page load would take another one).
   try {
-    const old = await db
-      .select({ id: s.backups.id, path: s.backups.path })
-      .from(s.backups)
-      .where(eq(s.backups.ownerId, ownerId))
-      .orderBy(desc(s.backups.createdAt))
-      // MySQL only takes OFFSET together with LIMIT.
-      .limit(1000)
-      .offset(KEEP);
-    if (old.length) {
-      await st.from(BUCKET).remove(old.map((o) => o.path));
-      for (const o of old) await db.delete(s.backups).where(eq(s.backups.id, o.id));
-    }
+    await pruneBackups(ownerId, now);
   } catch (err) {
     console.error("[backup] removing old backups failed", (err as Error).message);
   }
   return row!.id;
+}
+
+async function pruneBackups(ownerId: string, now: Date) {
+  const all = await db
+    .select({ id: s.backups.id, path: s.backups.path, createdAt: s.backups.createdAt })
+    .from(s.backups)
+    .where(eq(s.backups.ownerId, ownerId));
+  const keep = backupsToKeep(all, now);
+  for (const old of all.filter((x) => !keep.has(x.id))) {
+    const full = fileFor(ownerId, old.path);
+    if (full) await rm(full, { force: true });
+    await db.delete(s.backups).where(eq(s.backups.id, old.id));
+  }
 }
 
 /**
@@ -161,6 +167,8 @@ export type BackupItem = {
   createdAt: Date;
   sizeBytes: number;
   rows: number;
+  /** False when the file isn't in the folder (removed by hand, or on another machine). */
+  present: boolean;
 };
 
 export async function listBackups(ownerId: string): Promise<BackupItem[]> {
@@ -171,29 +179,59 @@ export async function listBackups(ownerId: string): Promise<BackupItem[]> {
       createdAt: s.backups.createdAt,
       sizeBytes: s.backups.sizeBytes,
       rowCounts: s.backups.rowCounts,
+      path: s.backups.path,
     })
     .from(s.backups)
     .where(eq(s.backups.ownerId, ownerId))
     .orderBy(desc(s.backups.createdAt));
-  return rows.map(({ rowCounts, ...r }) => ({
-    ...r,
-    rows: Object.values((rowCounts ?? {}) as Record<string, number>).reduce((a, b) => a + b, 0),
-  }));
+  return Promise.all(
+    rows.map(async ({ rowCounts, path, ...r }) => {
+      const full = fileFor(ownerId, path);
+      const present = full
+        ? await stat(full).then(
+            (x) => x.isFile(),
+            () => false,
+          )
+        : false;
+      return {
+        ...r,
+        rows: Object.values((rowCounts ?? {}) as Record<string, number>).reduce((a, b) => a + b, 0),
+        present,
+      };
+    }),
+  );
+}
+
+async function pathOf(ownerId: string, id: string) {
+  const [row] = await db
+    .select({ path: s.backups.path })
+    .from(s.backups)
+    .where(and(eq(s.backups.ownerId, ownerId), eq(s.backups.id, id)));
+  return row?.path ?? null;
+}
+
+/** Your newest backup whose file is here (gzipped JSON), or null. */
+export async function newestBackupFile(ownerId: string) {
+  const rows = await db
+    .select({ id: s.backups.id, createdAt: s.backups.createdAt })
+    .from(s.backups)
+    .where(eq(s.backups.ownerId, ownerId))
+    .orderBy(desc(s.backups.createdAt))
+    .limit(5);
+  for (const r of rows) {
+    const file = await backupFile(ownerId, r.id).catch(() => null);
+    if (file) return { ...file, createdAt: r.createdAt };
+  }
+  return null;
 }
 
 /** The stored file for one of your backups (gzipped JSON), or null. */
 export async function backupFile(ownerId: string, id: string) {
-  const st = storage();
-  if (!st) return null;
-  const [row] = await db
-    .select({ path: s.backups.path, createdAt: s.backups.createdAt })
-    .from(s.backups)
-    .where(and(eq(s.backups.ownerId, ownerId), eq(s.backups.id, id)));
-  // The path is ours and starts with the owner id; never trust anything else.
-  if (!row || !row.path.startsWith(`${ownerId}/`)) return null;
-  const { data, error } = await st.from(BUCKET).download(row.path);
-  if (error || !data) return null;
-  const bytes = new Uint8Array(await data.arrayBuffer());
+  const path = await pathOf(ownerId, id);
+  const full = path ? fileFor(ownerId, path) : null;
+  if (!path || !full) return null;
+  const bytes = await readFile(full).catch(() => null);
+  if (!bytes) return null;
   gunzipSync(bytes); // throws if the file is damaged, before we hand it out
-  return { bytes, name: row.path.split("/").pop()! };
+  return { bytes: new Uint8Array(bytes), name: path.split("/").pop()! };
 }

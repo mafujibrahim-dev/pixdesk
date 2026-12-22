@@ -5,7 +5,11 @@ import { z } from "zod";
 const serverSchema = z.object({
   DATABASE_URL: z.string().min(1),
   ALLOWED_EMAIL: z.email(),
-  SUPABASE_SERVICE_ROLE_KEY: z.string().min(1).optional(),
+  /**
+   * Folder for the backup files (absolute path), outside the website and the app folder on the
+   * server. Without it: backups/app in the project, except in production (then no backups).
+   */
+  BACKUP_DIR: z.string().min(1).optional(),
   /**
    * Encrypts vault secrets, webhook secrets and authenticator keys, and signs the session
    * cookie (src/lib/vault-crypto.ts, src/lib/auth/session-cookie.ts). Required: no sign-in without it.
@@ -28,7 +32,7 @@ const serverSchema = z.object({
 const raw = {
   DATABASE_URL: process.env.DATABASE_URL,
   ALLOWED_EMAIL: process.env.ALLOWED_EMAIL,
-  SUPABASE_SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY,
+  BACKUP_DIR: process.env.BACKUP_DIR || undefined,
   VAULT_KEY: process.env.VAULT_KEY || undefined,
   VAULT_KEY_VERSION: process.env.VAULT_KEY_VERSION || undefined,
   VAULT_KEY_OLD: process.env.VAULT_KEY_OLD || undefined,

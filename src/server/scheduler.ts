@@ -2,8 +2,10 @@ import "server-only";
 import { timingSafeEqual } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { serverEnv } from "@/lib/server-env";
+import { todayKey } from "@/lib/time";
 import { db, schema as s } from "./core";
 import { syncNotifications } from "./notifications";
+import { weeklyOffsite } from "./offsite";
 import { maybeSendDigest, pruneTelegram, sendAlerts } from "./telegram";
 import { dispatchWebhooks, pruneWebhooks, queueOverdueTasks } from "./webhooks";
 
@@ -23,6 +25,9 @@ export async function runTick(now = new Date()) {
     await queueOverdueTasks(ownerId, now).catch((err) => console.error("[tick] overdue", err));
     await sendAlerts(ownerId, now).catch((err) => console.error("[tick] telegram alerts", err));
     await maybeSendDigest(ownerId, now).catch((err) => console.error("[tick] digest", err));
+    await weeklyOffsite(ownerId, todayKey(now)).catch((err) =>
+      console.error("[tick] off-site backup copy", (err as Error).message),
+    );
     await db.update(s.settings).set({ tickedAt: now }).where(eq(s.settings.ownerId, ownerId));
   }
   await dispatchWebhooks();

@@ -1,6 +1,6 @@
 # Plan: move PixDesk from Supabase to cPanel (MySQL)
 
-Status: **M1 done (2026-12-20), M2 done (2026-12-22). M3 planned below, waiting for "go".** Each step gets its own go.
+Status: **M1 done (2026-12-20), M2 and M3 done (2026-12-22). M4 waiting for "go".** Each step gets its own go.
 
 **Why:** the app will run on cPanel "Setup Node.js App" (Node 22) at https://crm.pixgads.com, and
 that server can't reach Supabase (ports 6543 and 5432 are blocked). So the database, sign-in and
@@ -228,7 +228,26 @@ are kept, and the encrypted copy (round trip, and a changed byte is refused). A 
 up now → it's listed → Download → the file opens as a PixDesk backup. A dry-run restore of a fresh
 backup into the dev database (rolled back).
 
-**M3 questions**
+**M3 result (2026-12-22):** built as planned, on the recommendations.
+
+- Backups are files in `BACKUP_DIR` (on your PC: `backups/app`, git-ignored), written whole or
+  not at all, readable only by you. Kept: the newest 30 plus the first of each month for a year.
+  Settings → Data is unchanged, and marks a backup whose file isn't on this machine.
+- `backups:copy-supabase` copied your 5 real backup files from Supabase Storage, each checked
+  (size, and it unzips to a PixDesk backup). The 11 bug copies of 2026-12-22 were left out and
+  their rows removed.
+- The weekly off-site copy works end to end against a stand-in Telegram server: the scheduler
+  sent `pixdesk-backup-2026-12-22.json.gz.enc` on its own, didn't send it twice, and a dry-run
+  restore of the received file matched every value. On your PC the bot isn't linked, so nothing is
+  sent until M6. Settings → Telegram has **Send a backup copy now** and shows the last date.
+- `db:restore --dry-run` now works on an account with data; plain and encrypted backups both
+  passed it against the dev database (3,625 rows, rolled back).
+- The app no longer uses Supabase (`@supabase/supabase-js` and its two settings are gone). Only the
+  one-time copy scripts still read it, until the project is deleted.
+- Tests: unit tests for names, the path check, the keep rule and the encryption; a browser test
+  for Back up now → listed → download (its backup is removed again after the run).
+
+**M3 questions** (answered: all as recommended)
 
 1. **Off-site copy:** weekly, through the Telegram bot, encrypted with `VAULT_KEY`? _(Recommended:
    yes. It uses what's already built and costs nothing. Without it, a lost hosting account loses

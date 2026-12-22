@@ -7,8 +7,10 @@ import { Button } from "@/components/ui/button";
 import { Badge, Field, Select } from "@/components/ui/misc";
 import { fill, messages } from "@/lib/i18n";
 import { ALERT_KINDS, BOT_COMMANDS, type AlertKind } from "@/lib/telegram";
+import { formatDate } from "@/lib/format";
 import {
   digestNowAction,
+  offsiteNowAction,
   saveTelegramSettingsAction,
   startLinkingAction,
   telegramTestAction,
@@ -31,6 +33,7 @@ type Status = {
   digestWhenOverdue: boolean;
   alerts: string[];
   quiet: boolean;
+  offsiteSentOn: string | null;
 };
 
 export function TelegramSettings({ status }: { status: Status }) {
@@ -141,6 +144,28 @@ export function TelegramSettings({ status }: { status: Status }) {
           </div>
         )}
       </section>
+
+      {status.linked ? (
+        <section className="space-y-2">
+          <h2 className="font-semibold">{t.offsiteTitle}</h2>
+          <p className="text-muted-foreground text-sm">
+            {t.offsiteBody}{" "}
+            {status.offsiteSentOn
+              ? fill(t.offsiteLast, {
+                  date: formatDate(new Date(`${status.offsiteSentOn}T12:00:00Z`)),
+                })
+              : t.offsiteNever}
+          </p>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={pending}
+            onClick={() => run(offsiteNowAction, t.offsiteSent)}
+          >
+            {t.offsiteNow}
+          </Button>
+        </section>
+      ) : null}
 
       <form
         className="space-y-6"

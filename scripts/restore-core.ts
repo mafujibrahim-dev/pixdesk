@@ -16,7 +16,9 @@ import {
   type BackupRow,
   type CopyTable,
 } from "../src/lib/backup-format";
+import { isSealedBackup, openBackup } from "../src/lib/backup-crypto";
 import { columnsOf, mysqlRow, portableRow, sameRows, storedColumns } from "../src/lib/backup-rows";
+import { vaultKeysFromEnv } from "./lib";
 
 type Conn = Pool | PoolConnection;
 const name = (identifier: string) => `\`${identifier.replace(/`/g, "")}\``;
@@ -65,10 +67,16 @@ export function save(file: BackupFile, path: string) {
   writeFileSync(path, gzipSync(strToU8(JSON.stringify(file)), { level: 6 }));
 }
 
+/**
+ * Reads a backup: .json, .json.gz, or the weekly encrypted copy from Telegram (.json.gz.enc,
+ * decrypted with VAULT_KEY from .env.local).
+ */
 export function load(path: string): BackupFile {
   if (!existsSync(path)) throw new Error(`File not found: ${path}`);
-  const raw = readFileSync(path);
-  const text = path.endsWith(".gz") ? strFromU8(gunzipSync(raw)) : raw.toString("utf8");
+  let raw: Uint8Array = readFileSync(path);
+  if (isSealedBackup(raw)) raw = openBackup(raw, vaultKeysFromEnv());
+  const gzipped = raw[0] === 0x1f && raw[1] === 0x8b;
+  const text = gzipped ? strFromU8(gunzipSync(raw)) : Buffer.from(raw).toString("utf8");
   const checked = checkBackup(JSON.parse(text));
   if (!checked.ok) throw new Error(checked.reason);
   return checked.file;

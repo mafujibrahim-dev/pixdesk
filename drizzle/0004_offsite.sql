@@ -1,0 +1,1 @@
+ALTER TABLE `settings` ADD `offsite_sent_on` date;

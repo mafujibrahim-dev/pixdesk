@@ -189,6 +189,8 @@ export const settings = mysqlTable(
     workMinutesPerDay: smallint("work_minutes_per_day").notNull().default(360),
     /** Dhaka day of the last automatic backup. */
     backupTakenOn: day("backup_taken_on"),
+    /** M3: Dhaka day the last weekly off-site copy (encrypted, by Telegram) went out. */
+    offsiteSentOn: day("offsite_sent_on"),
     /** The starter project templates were added once (deleting them doesn't bring them back). */
     templatesSeeded: boolean("templates_seeded").notNull().default(false),
     /** Phase 4: when the background scheduler last ran (Settings shows it). */
