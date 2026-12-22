@@ -1,6 +1,6 @@
 # Plan: move PixDesk from Supabase to cPanel (MySQL)
 
-Status: **M1 done (2026-12-20), M2 done (2026-12-22). M3 waiting for "go".** Each step gets its own go.
+Status: **M1 done (2026-12-20), M2 done (2026-12-22). M3 planned below, waiting for "go".** Each step gets its own go.
 
 **Why:** the app will run on cPanel "Setup Node.js App" (Node 22) at https://crm.pixgads.com, and
 that server can't reach Supabase (ports 6543 and 5432 are blocked). So the database, sign-in and
@@ -183,6 +183,64 @@ undo a finished backup.
 4. **How long you stay signed in:** 30 days from the last use on each device (with Supabase today:
    until you sign out). _(Recommended: 30 days.)_
 
+## M3 in detail (plan)
+
+**What you'll see:** Settings → Data works as today (the list of backups, **Back up now**,
+**Download**, CSV and JSON export), but the files sit in a private folder on the server instead of
+Supabase Storage. After M3 the app doesn't use Supabase at all.
+
+**Today (checked 2026-12-22):** 16 backup files in Supabase Storage, 2.7 MB in all. The newest are
+about 200 KB each, so keeping 30 takes about 6 MB on the server (the account is at 91%: fine).
+11 of today's files are the extra copies from the bug fixed in M2.
+
+**How it works**
+
+- **Where:** a folder set by `BACKUP_DIR`. On the server: `/home/<cPanel user>/pixdesk-backups`,
+  outside the website folder (nobody can open it from a browser) and outside the app folder (a
+  deploy never touches it) (Q2). On your PC: `backups/app` in the project (already git-ignored).
+- **Files:** `<owner id>/<time>-<auto|manual>.json.gz`, the same gzipped JSON as now. Each is
+  written to a temporary name and then renamed, so a half-written file never counts. The folder is
+  readable only by your cPanel user.
+- **Daily backup and Back up now:** unchanged (first visit of each Dhaka day, the scheduler, and
+  the cron call from M5).
+- **Keeping:** the newest 30, plus the first backup of each month for 12 months (Q3), so you can
+  still go back after Trash's 30 days. About 42 files, around 9 MB.
+- **Download:** a signed-in page streams the file; the path is checked so it can only be one of
+  your own files.
+- **Off-site copy** (Q1): the server's folder protects against mistakes in the app (a bad import,
+  something deleted), not against losing the hosting account. Once a week, the Telegram bot sends
+  you the newest backup as a file, encrypted with `VAULT_KEY` (AES-256-GCM), so Telegram can't read
+  it. `pnpm db:restore` decrypts it. This starts once the bot is linked to your chat (M6).
+- **Old files from Supabase** (Q4): `pnpm backups:copy-supabase` copies them into the folder once,
+  each checked after copying (except today's 11 extra copies), so the history carries on.
+- **Restore:** `pnpm db:restore` already runs on MySQL. New: `--dry-run` works on an account that
+  has data too (everything happens in one transaction that is always rolled back). Until now it
+  told you to use `--dry-run` and then refused it. On the live site there's no terminal, so a
+  restore runs from your PC against the live database (cPanel → Remote MySQL lets this PC in for
+  a moment).
+- **Supabase is removed from the app:** `@supabase/supabase-js`, `NEXT_PUBLIC_SUPABASE_URL` and
+  `SUPABASE_SERVICE_ROLE_KEY` go. Only the two one-time copy scripts keep `SUPABASE_DATABASE_URL`
+  until Supabase is deleted (30 days after go-live).
+- **M6 note:** the `backups` list is left out of the dev → live copy (its files are on your PC).
+
+**Tests:** unit tests for the file names, the path check (nothing outside the folder), which files
+are kept, and the encrypted copy (round trip, and a changed byte is refused). A browser test: Back
+up now → it's listed → Download → the file opens as a PixDesk backup. A dry-run restore of a fresh
+backup into the dev database (rolled back).
+
+**M3 questions**
+
+1. **Off-site copy:** weekly, through the Telegram bot, encrypted with `VAULT_KEY`? _(Recommended:
+   yes. It uses what's already built and costs nothing. Without it, a lost hosting account loses
+   the backups too. The alternatives: download one from Settings → Data now and then yourself, or
+   rely on your host's own account backups, if cPanel shows JetBackup.)_
+2. **Folder on the server:** `/home/<cPanel user>/pixdesk-backups`? _(Recommended: yes. Outside the
+   website and the app folder. We'll set the exact path in M5.)_
+3. **Keep monthly backups too** (the first of each month, for 12 months)? _(Recommended: yes.
+   About 3 MB more.)_
+4. **Copy the old Supabase backups**, without today's 11 extra copies? _(Recommended: yes, so Settings
+   → Data keeps showing your history.)_
+
 ## Questions
 
 1. **Search without typo forgiveness** (part-of-word matching, ranked): fine? _(Recommended: yes.
@@ -201,6 +259,7 @@ undo a finished backup.
 
 - Before M1: Settings → Data → **Download backup (JSON)** and keep the file.
 - M2: sign in once after the switch. Nothing to scan if you keep your authenticator (M2 Q1).
+- M3: nothing. (The off-site copy starts in M6, once the bot is linked.)
 - M5: create the Node.js app in cPanel and, if you choose FTP, an FTP account (details as GitHub
   secrets); tell me the cPanel memory limit (Resource Usage).
 - M6: re-link Telegram, point n8n at the new address, then remove the `103.237.%` Remote MySQL
