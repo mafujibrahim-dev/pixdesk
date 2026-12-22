@@ -43,7 +43,7 @@ test.describe("own sign-in", () => {
     baseURL,
   }) => {
     test.setTimeout(120_000);
-    await signInAsOwner(page);
+    await signInAsOwner(page, { fresh: true }); // Its own session: this test ends it.
     const cookie = (await page.context().cookies()).find((c) => c.name === "pixdesk_session");
     expect(cookie, "session cookie").toBeTruthy();
     expect(cookie!.httpOnly).toBe(true);

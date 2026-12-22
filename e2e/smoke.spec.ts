@@ -39,12 +39,20 @@ test.describe("signed in as the owner", () => {
     test.setTimeout(180_000);
     await signInAsOwner(page);
     for (const [label, path] of NAV) {
-      if (isMobile) await page.getByRole("button", { name: "Open menu" }).click();
-      await page
-        .getByRole("navigation", { name: "Main" })
-        .getByRole("link", { name: label })
-        .click();
+      const nav = page.getByRole("navigation", { name: "Main" });
+      if (isMobile) {
+        // A tap before the page's JavaScript has loaded does nothing (measured on a production
+        // build: under 0.3 s on a slow phone, seconds on a dev server), so tap again, as you would.
+        await expect(async () => {
+          if (!(await nav.isVisible())) {
+            await page.getByRole("button", { name: "Open menu" }).click({ timeout: 2_000 });
+          }
+          await expect(nav).toBeVisible({ timeout: 1_000 });
+        }).toPass({ timeout: 20_000 });
+      }
+      await nav.getByRole("link", { name: label }).click();
       await expect(page).toHaveURL(new RegExp(`${path}$`), { timeout: 20_000 });
+      if (isMobile) await expect(nav).toBeHidden(); // The menu closes itself.
       // My Day's heading is the greeting ("Good morning"), not the section name.
       const heading = page.getByRole("heading", { level: 1 });
       await expect(label === "My Day" ? heading : heading.filter({ hasText: label })).toBeVisible({

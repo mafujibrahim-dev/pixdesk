@@ -1,6 +1,6 @@
 # Plan: move PixDesk from Supabase to cPanel (MySQL)
 
-Status: **M1 done (2026-12-20), M2 and M3 done (2026-12-22). M4 waiting for "go".** Each step gets its own go.
+Status: **M1 done (2026-12-20), M2, M3 and M4 done (2026-12-22). M5 needs its plan and a "go".** Each step gets its own go.
 
 **Why:** the app will run on cPanel "Setup Node.js App" (Node 22) at https://crm.pixgads.com, and
 that server can't reach Supabase (ports 6543 and 5432 are blocked). So the database, sign-in and
@@ -259,6 +259,24 @@ backup into the dev database (rolled back).
    About 3 MB more.)_
 4. **Copy the old Supabase backups**, without today's 11 extra copies? _(Recommended: yes, so Settings
    → Data keeps showing your history.)_
+
+## M4 result (2026-12-22)
+
+All tests pass against `pixgads_crm_dev`: 245 unit tests, and the browser tests at desktop and
+phone size, on the dev server and on a production build.
+
+- **New: every page is opened at both sizes** (25 pages plus a client, a project and an invoice).
+  It fails on a server error, a browser error or a page wider than the screen; planted faults
+  proved it notices. Before this, only 3 tests ran at phone size.
+- **New: `pnpm test:e2e:build`** tests a production build, the way the live site runs. The webhook
+  test is skipped there, because a built app sends webhooks only to public https addresses and
+  the test's receiver is on this PC; it runs in `pnpm test:e2e`.
+- **Checked early for M5:** the app builds with no secrets set, none of the secrets end up in the
+  build, and sign-in works in it (the keys are read when the server starts).
+- **Tests are faster:** later tests reuse the run's first sign-in, and a failed sign-in stops at
+  once. Desktop 3.5 minutes instead of 7.5, phone size 40 seconds.
+- Nothing in the app had to change. A tap on the phone menu in the first moment after a page
+  appears does nothing until its JavaScript is there: 0.02–0.1 s, about 0.25 s on a slow phone.
 
 ## Questions
 

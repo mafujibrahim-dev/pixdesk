@@ -44,6 +44,10 @@ test.describe("Phase 4 acceptance", () => {
   test.skip(({ isMobile }) => isMobile, "Runs once, on desktop");
 
   test("API key → create through the API → revoke", async ({ page, request }) => {
+    test.skip(
+      process.env.E2E_BUILD === "1",
+      "A built app only sends webhooks to public https addresses; this test's receiver is local",
+    );
     test.setTimeout(420_000);
     const stamp = Date.now().toString(36);
     const name = `E2E API ${stamp}`;

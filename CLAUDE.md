@@ -22,6 +22,7 @@ show a plan and wait for "go" before each phase.
 | Dev server                 | `pnpm dev`                                                          |
 | Unit tests                 | `pnpm test`                                                         |
 | E2E tests                  | `pnpm test:e2e` (needs `.env.test.local` for signed-in tests)       |
+| E2E on a production build  | `pnpm test:e2e:build` (faster; skips the local-webhook test)        |
 | Types / lint               | `pnpm typecheck`, `pnpm lint`                                       |
 | New migration from schema  | `pnpm db:generate`                                                  |
 | Custom SQL migration       | `pnpm drizzle-kit generate --custom --name=<name>`                  |
@@ -96,7 +97,10 @@ show a plan and wait for "go" before each phase.
 - `src/components/` UI by area (`clients/`, `projects/`, `tasks/`, `my-day/`, `shell/`, `ui/`)
 - `scripts/` CLI scripts (own DB client in `lib.ts`; never import `src/db`, which is server-only).
   `restore-core.ts` is backup/restore on MySQL, shared by `db-restore.ts` and `copy-supabase.ts`
-- `e2e/phase{1,2,3,4}.spec.ts` acceptance tests; each makes its own "E2E …" client and purges it
+- `e2e/phase{1,2,3,4}.spec.ts` acceptance tests; each makes its own "E2E …" client and purges it.
+  `pages.spec.ts` opens every page at both sizes (add new pages to its list). `signInAsOwner()`
+  reuses the run's first session; `{ fresh: true }` for a test that signs out. Never run two
+  Playwright runs at once: codes work once, and each teardown signs out all test sessions
 - `docs/plans/` phase plans, `docs/n8n/` the importable n8n workflow
 
 ## Rules (from the spec — non-negotiable)
@@ -250,3 +254,6 @@ show a plan and wait for "go" before each phase.
   `db:restore` reads the encrypted copies and `--dry-run` works on an account with data.
   `backups:copy-supabase` copied the 5 real backup files (the 11 bug copies of 2026-12-22 skipped).
   `@supabase/supabase-js` removed; the app no longer uses Supabase. Migration 0004.
+- 2026-12-22 M4 done: all tests green on MySQL at desktop and phone size, on the dev server and on a
+  production build (`test:e2e:build`). New `pages.spec.ts` (every page: no server or browser error,
+  no sideways scroll). The build needs no secrets and contains none; `VAULT_KEY` is read at runtime.

@@ -21,6 +21,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
+    "test:e2e:build": "node -e \"process.env.E2E_BUILD='1';require('child_process').execSync('pnpm exec playwright test',{stdio:'inherit'})\"",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:studio": "drizzle-kit studio",

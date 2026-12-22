@@ -168,6 +168,7 @@ audit to Acme tomorrow`, `/lead Jane jane@shop.com`, `/paid acme $500` (shows th
 ```bash
 pnpm test          # unit tests (time zones, money, FX, invoices, analytics, vault crypto, backups…)
 pnpm test:e2e      # browser tests on desktop + mobile
+pnpm test:e2e:build # the same on a production build (faster; skips the local-webhook test)
 ```
 
 The first e2e run needs Playwright's Chromium: `pnpm exec playwright install chromium`.
