@@ -12,8 +12,8 @@ show a plan and wait for "go" before each phase.
   (`docs/plans/mysql-migration.md`)
 - Tailwind v4 + shadcn/ui (new-york, neutral), lucide icons, next-themes
 - Zod v4 for every form/API input. Vitest (unit), Playwright (e2e)
-- Hosting: cPanel "Setup Node.js App" (Node 22) at crm.pixgads.com, set up in M5. Railway was
-  dropped; `railway.json` and `scripts/railway-env.ts` are leftovers, removed in M5
+- Hosting: cPanel "Setup Node.js App" (Node 22, LiteSpeed) at crm.pixgads.com. GitHub builds a
+  release, a cron script on the server installs it (`docs/deploy.md`)
 
 ## Commands
 
@@ -39,6 +39,8 @@ show a plan and wait for "go" before each phase.
 | Vault key                  | `pnpm vault:init` (adds VAULT_KEY, never prints it), `vault:rotate` |
 | Local backup / restore     | `pnpm db:backup`, `pnpm db:restore <file> [--dry-run\|--replace]`   |
 | Telegram bot token         | double-click `scripts/telegram-init.cmd` (or `pnpm telegram:init`)  |
+| Files for the server       | `pnpm live:env` (makes `live/pixdesk-starter.zip`; holds the keys)  |
+| Rehearse the deploy script | `bash deploy/rehearse.sh` (stand-in web server, pretend releases)   |
 | Cron secret (optional)     | `pnpm cron:init` (adds CRON_SECRET for `POST /api/cron`)            |
 
 ## This machine (Windows)
@@ -49,7 +51,8 @@ show a plan and wait for "go" before each phase.
   `$env:APPDATA\npm;C:\Program Files\nodejs` to PATH.
 - The user can't type into the app's terminal panel. For anything interactive (passwords), launch a
   separate window with a `.cmd` (see `scripts/create-account.cmd`). Hidden prompts look frozen: show `*`.
-- Next `output: "standalone"` needs symlink rights; it's on only when `BUILD_STANDALONE=1` (Docker).
+- Next `output: "standalone"` needs symlink rights; it's on only when `BUILD_STANDALONE=1` (the
+  GitHub build). To build a release here: a copy of the repo installed with `--config.node-linker=hoisted`.
 - Dev server for the preview pane: `.claude/launch.json` (`pixdesk-dev`, port 3000).
 - The dev DB is `pixgads_crm_dev` on cPanel MySQL (`crown.mywhiteserver.com:3306`), reached through
   the Remote MySQL access host `103.237.%` (remove it after go-live). `pixgads_crm_live` is for the
@@ -84,7 +87,7 @@ show a plan and wait for "go" before each phase.
     `telegram.ts` (commands, digest), `csv-parse.ts`, `import.ts`; pure, unit-tested.
     `messages/en.ts` all UI text
 - Invoice PDFs: `src/server/invoice-pdf.tsx` (@react-pdf, in `serverExternalPackages`). Fonts in
-  `assets/fonts` (Noto Sans Bengali for ৳; the Dockerfile copies `assets/`). Bangla conjuncts render
+  `assets/fonts` (Noto Sans Bengali for ৳; `deploy/package.sh` copies `assets/`). Bangla conjuncts render
   imperfectly in react-pdf: keep invoice text English.
 - `src/server/` server-only data layer: `core.ts` (`action()` wrapper, `live()/owned()` owner scoping,
   `logActivity`, `UserError`, `kickWebhooks`), one module per area, `actions/*` are the "use server"
@@ -101,6 +104,10 @@ show a plan and wait for "go" before each phase.
   `pages.spec.ts` opens every page at both sizes (add new pages to its list). `signInAsOwner()`
   reuses the run's first session; `{ fresh: true }` for a test that signs out. Never run two
   Playwright runs at once: codes work once, and each teardown signs out all test sessions
+- `deploy/server/` what lives on the server: `app.js` (startup file: settings file, then the release
+  named in `current`) and `deploy.sh` (cron: install, go back, `/api/cron`). `deploy/package.sh` packs a
+  standalone build, `scripts/release-migrate.ts` is bundled into it as `migrate.cjs`,
+  `.github/workflows/release.yml` builds it (by hand only, no secrets) and tries it against an empty MariaDB
 - `docs/plans/` phase plans, `docs/n8n/` the importable n8n workflow
 
 ## Rules (from the spec — non-negotiable)
@@ -179,8 +186,12 @@ show a plan and wait for "go" before each phase.
   row, so sign-out and "sign out other devices" take effect at once. Idle limit 30 days; the step
   between password and code 10 minutes. There are no sign-ups: the one account comes from
   `pnpm owner:create`, and the login refuses other emails (bcrypt still runs, so timing says nothing).
-- Limits: 5 sign-in attempts / 15 min / IP (in-memory); 5 wrong codes end a half-finished sign-in;
-  vault codes 5 / 15 min. A new password signs out the other devices.
+- Limits are counted in the database (`rate_limits`, `src/server/limits.ts`), so restarts and extra
+  copies of the app don't reset them. Sign-in: 5 / 15 min per address **and** 30 / 15 min for all unknown
+  browsers together (addresses can be faked). A browser that finished a sign-in before carries a
+  signed `pixdesk_device` cookie and has its own 5 / 15 min, so a flood can't lock the owner out.
+  Codes: 5 wrong ones end a half-finished sign-in, 10 per hour across sign-ins. Vault codes
+  5 / 15 min. A new password signs out the other devices. API and lead-link limits stay in memory.
 - Recovery is on the database (no email): `create-account.cmd` sets a new password, `reset-2fa.cmd`
   removes the authenticators. Settings → Security never removes the last authenticator.
 - No row-level security on MySQL (RLS only guarded Supabase's public API, which the app no longer
@@ -257,3 +268,10 @@ show a plan and wait for "go" before each phase.
 - 2026-12-22 M4 done: all tests green on MySQL at desktop and phone size, on the dev server and on a
   production build (`test:e2e:build`). New `pages.spec.ts` (every page: no server or browser error,
   no sideways scroll). The build needs no secrets and contains none; `VAULT_KEY` is read at runtime.
+- 2026-12-22 M5a–c built: sign-in limits in the database (migration 0005), the release package, the
+  GitHub build and the server scripts, rehearsed here with pretend releases and with the real
+  package. Found: a correct password used to reset the count and give 5 fresh code guesses without
+  end; counting with a separate read refused everyone in a burst (45 at once all read 45), so
+  `last_insert_id(expr)` hands each attempt its own number. A migration's backup is taken by the
+  running version (`/api/cron?do=backup`), which knows the old tables. `sharp` is left out (no page
+  uses `next/image`), so a release has no compiled files.

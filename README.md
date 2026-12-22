@@ -186,9 +186,9 @@ numbering keeps no gap). The e2e server runs with `TELEGRAM_MODE=off`.
 
 ## Deployment
 
-PixDesk is moving to cPanel "Setup Node.js App" at https://crm.pixgads.com, with its database in
-cPanel MySQL (Railway is dropped). The steps are written in M5 and M6 of
-[docs/plans/mysql-migration.md](docs/plans/mysql-migration.md). On start the live server sets the
+PixDesk runs in cPanel "Setup Node.js App" at https://crm.pixgads.com, with its database in cPanel
+MySQL. Setting it up, putting a new version online and going back to the previous one:
+[docs/deploy.md](docs/deploy.md). On start the live server sets the
 Telegram webhook to `<NEXT_PUBLIC_APP_URL>/api/telegram`; your PC then stops polling.
 
 **Moving data from Supabase** (done once, in M1): `pnpm db:copy-supabase --dry-run`, then

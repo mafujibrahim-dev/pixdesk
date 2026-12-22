@@ -17,6 +17,9 @@ const nextConfig: NextConfig = {
   // No page uses next/image, so its optimizer stays off and its 19 MB library (the package's only
   // compiled file) stays out of the release.
   images: { unoptimized: true },
+  // The PDF library picks these by name at run time, so the build doesn't see that it needs them.
+  // deploy/try-pdf.mjs checks every release.
+  outputFileTracingIncludes: { "/**": ["./node_modules/pdfkit/js/standard-fonts/**/*.cjs"] },
   outputFileTracingExcludes: { "*": ["**/node_modules/**/sharp/**", "**/node_modules/**/@img/**"] },
   // The PDF renderer runs as plain Node code, not bundled.
   serverExternalPackages: ["@react-pdf/renderer"],

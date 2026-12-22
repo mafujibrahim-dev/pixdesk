@@ -1,0 +1,84 @@
+# Builds PixDesk, tries the finished package on Linux, and keeps it as a download. Started by hand:
+# GitHub → Actions → Release → Run workflow. It holds no app secrets: the build doesn't need any.
+name: Release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      # The same database version as the server, empty: every migration has to work from scratch.
+      db:
+        image: mariadb:10.11
+        env:
+          MARIADB_ROOT_PASSWORD: throwaway
+          MARIADB_DATABASE: pixdesk
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+      # Built into the pages (not a secret).
+      NEXT_PUBLIC_APP_URL: https://crm.pixgads.com
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: "22"
+
+      - name: Install packages
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile --config.node-linker=hoisted
+
+      - name: Unit tests, and a rehearsal of the server script
+        run: |
+          pnpm test & tests=$!
+          bash deploy/rehearse.sh & rehearsal=$!
+          wait $tests && wait $rehearsal
+
+      # Checks the types too.
+      - name: Build
+        run: pnpm build
+        env:
+          BUILD_STANDALONE: "1"
+
+      - name: Pack
+        run: bash deploy/package.sh "$(date -u +%Y%m%d-%H%M)-${GITHUB_SHA::7}"
+
+      - name: Try the package
+        run: |
+          umask 077
+          {
+            echo "DATABASE_URL=mysql://root:throwaway@127.0.0.1:3306/pixdesk"
+            echo "ALLOWED_EMAIL=nobody@example.com"
+            echo "NEXT_PUBLIC_APP_URL=http://127.0.0.1:4610"
+            echo "VAULT_KEY=$(node -p 'crypto.randomBytes(32).toString("base64url")')"
+            echo "CRON_SECRET=$(node -p 'crypto.randomBytes(32).toString("base64url")')"
+            echo "TELEGRAM_MODE=off"
+          } > "$RUNNER_TEMP/settings.env"
+          EXPECT_DB_LINES=2 bash deploy/rehearse.sh dist/release.tar.gz "$RUNNER_TEMP/settings.env"
+
+      - name: Keep the package
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release
+          path: |
+            dist/release.tar.gz
+            dist/release.tar.gz.sha256
+          retention-days: 30
+          if-no-files-found: error
+          compression-level: 0

@@ -37,5 +37,8 @@ blob-report/
 /toggl_*.zip
 /*.pdf
 
-# Live-server variables made by pnpm deploy:env (secrets: delete after pasting into Railway)
-/railway.env
+# The live server's settings file made by pnpm live:env (secrets: delete after uploading)
+/live/
+
+# The release package (deploy/package.sh)
+/dist/

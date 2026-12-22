@@ -1,6 +1,6 @@
 # Plan: move PixDesk from Supabase to cPanel (MySQL)
 
-Status: **M1 done (2026-12-20), M2, M3 and M4 done (2026-12-22). M5 planned below, waiting for "go".** Each step gets its own go.
+Status: **M1 done (2026-12-20), M2, M3 and M4 done (2026-12-22). M5: M5a–c built and rehearsed (2026-12-22); next M5d, the cPanel steps in [docs/deploy.md](../deploy.md).** Each step gets its own go.
 
 **Why:** the app will run on cPanel "Setup Node.js App" (Node 22) at https://crm.pixgads.com, and
 that server can't reach Supabase (ports 6543 and 5432 are blocked). So the database, sign-in and
@@ -288,7 +288,7 @@ version online. It's a test deploy: you can sign in and use it, and M6 makes it 
 - crm.pixgads.com points at the cPanel server and has a valid https certificate. It shows a folder
   listing with one leftover file, `dbtest.php` (our port test from 19 December): delete it.
 - The app is about 47 MB. 19 MB of that is `sharp`, an image library PixDesk never uses. Without it
-  the package is about 28 MB and has no machine-specific files left.
+  the package has no machine-specific files left (measured in M5b: 62 MB unpacked, 14 MB packed).
 - Memory: 270 MB after starting, 356 MB after opening every page and making a PDF (measured on
   Windows; Linux will differ somewhat). The hosting limit should be at least 512 MB, better 1 GB.
 - The build needs no secrets and contains none (M4), so GitHub never gets your keys.
@@ -315,7 +315,7 @@ version online. It's a test deploy: you can sign in and use it, and M6 makes it 
    switches over and restarts the app. If a step fails, the current version stays online.
 4. GitHub waits until the site reports the new version, and shows failure if it doesn't.
 
-The last 3 releases stay (about 90 MB); going back is one small file in the cPanel File Manager.
+The last 3 releases stay (about 190 MB; one is 62 MB unpacked, 14 MB to upload); going back is one small file in the cPanel File Manager.
 The same cron job calls `/api/cron`, so reminders, retainers and backups keep running while nobody
 has PixDesk open: the server may stop an idle app.
 
@@ -354,6 +354,9 @@ a backup lands in the folder; the API, a lead link and the calendar feed over ht
 **Not certain until we try it on your server:** how soon a restart takes effect, how long an idle app
 keeps running, how many copies the server starts, and whether the host lets GitHub's computers in
 by FTP. If FTP is blocked, you upload the same file in File Manager; the rest stays the same.
+
+**M5 answers (2026-12-22):** all four as recommended. What changed while building: the server files come
+as one zip (`pnpm live:env`), and the first release comes from the GitHub build as a download.
 
 **M5 questions**
 

@@ -36,11 +36,11 @@
     "auth:copy-supabase": "tsx scripts/auth-copy-supabase.ts",
     "backups:copy-supabase": "tsx scripts/backups-copy-supabase.ts",
     "owner:reset-2fa": "tsx scripts/reset-2fa.ts",
+    "live:env": "tsx scripts/live-env.ts",
     "vault:init": "tsx scripts/vault-key.ts init",
     "vault:rotate": "tsx scripts/vault-key.ts rotate",
     "cron:init": "tsx scripts/cron-secret.ts",
-    "telegram:init": "tsx scripts/telegram-init.ts",
-    "deploy:env": "tsx scripts/railway-env.ts"
+    "telegram:init": "tsx scripts/telegram-init.ts"
   },
   "dependencies": {
     "@date-fns/tz": "^1.4.1",
@@ -88,6 +88,7 @@
     "@types/react-dom": "^19.1.9",
     "dotenv": "^17.2.2",
     "drizzle-kit": "^0.31.4",
+    "esbuild": "0.28.2",
     "eslint": "^9.36.0",
     "eslint-config-next": "^15.5.4",
     "eslint-config-prettier": "^10.1.8",
