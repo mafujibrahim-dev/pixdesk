@@ -6,8 +6,11 @@ const serverSchema = z.object({
   DATABASE_URL: z.string().min(1),
   ALLOWED_EMAIL: z.email(),
   SUPABASE_SERVICE_ROLE_KEY: z.string().min(1).optional(),
-  /** Access vault key (src/lib/vault-crypto.ts). Optional: without it the vault is locked. */
-  VAULT_KEY: z.string().min(1).optional(),
+  /**
+   * Encrypts vault secrets, webhook secrets and authenticator keys, and signs the session
+   * cookie (src/lib/vault-crypto.ts, src/lib/auth/session-cookie.ts). Required: no sign-in without it.
+   */
+  VAULT_KEY: z.string().min(1),
   VAULT_KEY_VERSION: z.coerce.number().int().min(1).default(1),
   VAULT_KEY_OLD: z.string().min(1).optional(),
   VAULT_KEY_OLD_VERSION: z.coerce.number().int().min(1).optional(),
@@ -44,7 +47,9 @@ const raw = {
 const building = process.env.NEXT_PHASE === "phase-production-build";
 
 export const serverEnv: z.output<typeof serverSchema> = building
-  ? (serverSchema.partial().parse(
-      Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, v || undefined])),
-    ) as z.output<typeof serverSchema>)
+  ? (serverSchema
+      .partial()
+      .parse(
+        Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, v || undefined])),
+      ) as z.output<typeof serverSchema>)
   : serverSchema.parse(raw);

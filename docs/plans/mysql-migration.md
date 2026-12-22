@@ -1,6 +1,6 @@
 # Plan: move PixDesk from Supabase to cPanel (MySQL)
 
-Status: **M1 done (2026-12-20). M2 planned below, waiting for "go".** Each step gets its own go.
+Status: **M1 done (2026-12-20), M2 done (2026-12-22). M3 waiting for "go".** Each step gets its own go.
 
 **Why:** the app will run on cPanel "Setup Node.js App" (Node 22) at https://crm.pixgads.com, and
 that server can't reach Supabase (ports 6543 and 5432 are blocked). So the database, sign-in and
@@ -154,7 +154,23 @@ All 9 browser tests run unchanged (the sign-in pages look the same), plus new on
 is refused, and signing out ends the session. None of them changes your password or signs out
 your other devices.
 
-**M2 questions**
+**M2 result (2026-12-22):** built as planned, on the recommendations. `auth:copy-supabase` copied
+your bcrypt password hash and both authenticators ("PixDesk 2026-12-17", "e2e"), each read back and
+compared before committing. Same password, same codes. Migration `0003` (users.password_hash,
+`auth_factors`, `sessions`). Settings → Security, `reset-2fa.cmd`, `create-account.cmd` for a new
+password. `@supabase/ssr` is gone; Supabase is left only for the backup files (M3). Tests: 238
+unit, 11 desktop browser tests (two new: a wrong code is refused; a signed-out cookie is dead
+everywhere). A production build passes (the middleware runs on the edge runtime).
+
+The sign-in steps are plain forms posting to `/auth/login` and `/auth/code` (one page load per
+step). As server actions they left Next's router stuck for the click right after signing in.
+
+Found on the way: since M1 the daily backup's pruning used OFFSET without LIMIT, which MySQL
+refuses. Each failure reset the day's claim, so every page load took another backup (11 on
+2026-12-22, all complete; the newest-30 rule will age them out). Fixed, and pruning can no longer
+undo a finished backup.
+
+**M2 questions** (answered: all as recommended)
 
 1. **Keep your password and authenticator** (copied from Supabase)? _(Recommended: yes. Nothing to
    scan, and the test setup keeps working. The alternative is a new password and a new QR code.)_

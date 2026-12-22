@@ -7,7 +7,8 @@ show a plan and wait for "go" before each phase.
 
 - Next.js 15 App Router, TypeScript strict (`noUncheckedIndexedAccess` on), pnpm
 - MySQL (MariaDB 10.11 on cPanel): Drizzle `mysql-core` + `mysql2`, migrations in `drizzle/`.
-  Sign-in: Supabase Auth (email/password + TOTP MFA) until step M2 of `docs/plans/mysql-migration.md`
+  Sign-in is the app's own (since M2): bcrypt password + TOTP codes + a sessions table behind a
+  signed cookie. Supabase is used only for backup files in Storage, until M3 (`docs/plans/mysql-migration.md`)
 - Tailwind v4 + shadcn/ui (new-york, neutral), lucide icons, next-themes
 - Zod v4 for every form/API input. Vitest (unit), Playwright (e2e)
 - Hosting: cPanel "Setup Node.js App" (Node 22) at crm.pixgads.com, set up in M5. Railway was
@@ -27,7 +28,9 @@ show a plan and wait for "go" before each phase.
 | Fill MySQL URLs           | `pnpm setup:env`, or double-click `scripts/mysql-env.cmd`           |
 | Check DB setup            | `pnpm db:check` (read-only; never prints secrets)                   |
 | Supabase → MySQL (once)   | `pnpm db:copy-supabase [--dry-run]` (done in M1)                    |
-| Create owner + defaults   | `pnpm owner:create`, or double-click `scripts/create-account.cmd`   |
+| Account / new password    | `pnpm owner:create`, or double-click `scripts/create-account.cmd`   |
+| Lost phone (2FA reset)    | double-click `scripts/reset-2fa.cmd` (`pnpm owner:reset-2fa`)       |
+| Sign-in from Supabase     | `pnpm auth:copy-supabase [--dry-run]` (done in M2)                  |
 | Fake data                 | `pnpm db:seed` (`--reset` to replace), `pnpm db:unseed` to remove   |
 | E2E sign-in (one time)    | double-click `scripts/setup-e2e.cmd` (`remove-e2e.cmd` undoes it)   |
 | Vault key                 | `pnpm vault:init` (adds VAULT_KEY, never prints it), `vault:rotate` |
@@ -56,9 +59,14 @@ show a plan and wait for "go" before each phase.
 
 ## Layout
 
-- `src/app/(auth)` login, `/login/mfa`, `/setup-2fa`, `/not-allowed`
+- `src/app/(auth)` login, `/login/mfa`, `/setup-2fa`: plain forms posting to the route handlers
+  `src/app/auth/login` and `auth/code` (303 redirects); `auth/signout` (POST), `auth/expired` (clears
+  the cookie only if its session is really gone)
 - `src/app/(app)` signed-in sections; `layout.tsx` calls `requireOwner()`
-- `src/middleware.ts` routes every request by access state (see `src/lib/auth/access.ts`)
+- `src/middleware.ts` routes every request by the session cookie's stage (`src/lib/auth/access.ts`);
+  it only checks the signature. `src/lib/auth/`: `totp.ts`, `password.ts` (bcryptjs),
+  `session-cookie.ts` (Web Crypto, runs in middleware), `device.ts`; `src/server/auth.ts` (sessions,
+  codes, authenticator setup), `security.ts` (Settings → Security), `keys.ts` (VAULT_KEY)
 - `src/db/schema.ts` all tables; `drizzle/` MySQL migrations (`0002_client_stage_dates.sql`, the
   won/lost date triggers, is hand-written); the Postgres ones sit in `archive/drizzle-postgres/` until M6
 - `src/lib/` time, money, allowlist, rate limit, env, i18n, phone/countries, duplicates, recurrence,
@@ -116,8 +124,9 @@ show a plan and wait for "go" before each phase.
   `INSERT IGNORE` (it hides real errors). Need a row's values after an update? `select … for update` first.
 - **MySQL reads:** aggregates and `count(*)` come back as text: add `.mapWith(Number)`; boolean
   expressions are 0/1: map them. JSON columns arrive already parsed (mysql2). NULLs sort first on
-  `asc` (Postgres: last): add `asc(sql\`${col} is null\`)` where order matters. Text compares are
-case-insensitive (`utf8mb4_unicode_ci`), so `like`(not`ilike`).
+  `asc` (Postgres: last): sort by ``asc(sql`${col} is null`)`` first where order matters. Text
+  compares are case-insensitive (`utf8mb4_unicode_ci`), so `like` (not `ilike`). `.offset()` needs
+  `.limit()`.
 - **Raw `sql` templates** use MySQL syntax: `now(3)`, `interval 5 minute`, `timestampdiff`,
   `sum(case when … then … end)`, `json_unquote(json_extract(…))`; a moment goes in as `sqlTime(date)`.
   Drag-to-reorder sets `sort_order` with `positionCase(col, ids)`.
@@ -128,6 +137,16 @@ case-insensitive (`utf8mb4_unicode_ci`), so `like`(not`ilike`).
 - **Backups:** a new owner-scoped table must be added to `BACKUP_TABLES` (parents first); a unit
   test fails otherwise. Daily backup claims `settings.backup_taken_on` by compare-and-set. Rows go
   through `backup-rows.ts`; files are version 2 (MySQL), version 1 (Postgres) still restores.
+- **Sign-in data** (`auth_factors`, `sessions`, `AUTH_TABLES`): never in backups, copies or restores.
+  Authenticator keys are stored encrypted (AAD `<factor id>:totp`); a code is spent by
+  compare-and-set on `last_used_step` (works once). Session tokens are stored as SHA-256 only; a
+  finished sign-in gets a new token. Server pages can't change cookies: a dead session goes to
+  `/auth/expired`. Times on `sessions` are set from JS (compared with `Date.now()`).
+- **Sign-in steps are form POSTs to route handlers** that answer with a 303 (one page load each),
+  not server actions: an action that sets a cookie and redirects makes Next refresh the route, and a
+  click during that refresh got stuck (e2e smoke, sidebar right after sign-in). They check the
+  Origin themselves. The e2e browser's user agent ends in ` PixDeskE2E`; the global teardown signs
+  those sessions out.
 - **UI text:** only in `messages/en.ts`. Empty states always have a CTA.
 - **`/api/*` routes** skip the session middleware and must check credentials themselves (API key,
   link token, Telegram secret, cron secret); `src/lib/api-guard.test.ts` fails otherwise. New REST
@@ -141,16 +160,19 @@ case-insensitive (`utf8mb4_unicode_ci`), so `like`(not`ilike`).
 
 ## Security decisions
 
-- Access = allowlisted email (`ALLOWED_EMAIL`) + verified TOTP + session at `aal2`. Enforced in middleware,
-  again in `requireOwner()`, and the login action refuses other emails before calling Supabase.
-- Sign-ups: disabled in Supabase settings (verified `disable_signup: true`) **and** guarded by the
-  `hook_allowlist_signup` Before User Created hook (enabled; reads `private.app_config.allowed_email`).
-  Tested: the hook does **not** run for `auth.admin.createUser` (service role), so it only guards public
-  sign-up paths. The service role key is therefore as sensitive as the DB password.
+- Access = allowlisted email (`ALLOWED_EMAIL`) + password (bcrypt) + a 6-digit TOTP code (checked
+  in the app, one step either side, each code once) → a session at stage "ok". The middleware checks
+  the cookie's HMAC (key derived from `VAULT_KEY`) and expiry; `requireOwner()` checks the session
+  row, so sign-out and "sign out other devices" take effect at once. Idle limit 30 days; the step
+  between password and code 10 minutes. There are no sign-ups: the one account comes from
+  `pnpm owner:create`, and the login refuses other emails (bcrypt still runs, so timing says nothing).
+- Limits: 5 sign-in attempts / 15 min / IP (in-memory); 5 wrong codes end a half-finished sign-in;
+  vault codes 5 / 15 min. A new password signs out the other devices.
+- Recovery is on the database (no email): `create-account.cmd` sets a new password, `reset-2fa.cmd`
+  removes the authenticators. Settings → Security never removes the last authenticator.
 - No row-level security on MySQL (RLS only guarded Supabase's public API, which the app no longer
   uses for data). The app is the only way in: **every query must filter by `ownerId` from
   `requireOwner()`** (`live()`/`owned()`). Every `owner_id` has a foreign key to `users`.
-- Login rate limit: 5 attempts / 15 min / IP (in-memory; fine for one instance).
 - Secrets only in env. `server-only` guards `src/db` and `src/lib/server-env.ts`.
 
 ## Decisions log
@@ -203,3 +225,12 @@ case-insensitive (`utf8mb4_unicode_ci`), so `like`(not`ilike`).
   (Supabase was 2–4 s). Sign-in is still Supabase Auth (M2 replaces it). Faster pages exposed a
   hydration mismatch in Trash ("Deleted 5 seconds ago" via `relative()`) that swallowed clicks and
   failed e2e phase 1; it now uses `<Ago>`.
+- 2026-12-22 M2 done: the app's own sign-in replaces Supabase Auth. Supabase's bcrypt hash and both
+  TOTP keys were plain to read, so `auth:copy-supabase` moved them: same password, same codes,
+  nothing to scan. New: `users.password_hash`, `auth_factors`, `sessions` (migration 0003),
+  Settings → Security, `reset-2fa.cmd`. Packages: bcryptjs, qrcode; `@supabase/ssr` removed.
+  VAULT_KEY is required now. Found: the daily backup's prune used OFFSET without LIMIT (MySQL
+  error since M1); each failure reset the day's claim, so every page load took another backup
+  (11 on 2026-12-22). Pruning now has a limit and is best-effort. Restore accepts a backup older than
+  the database. Sign-in steps became plain form POSTs to route handlers: as server actions
+  (cookie + redirect) they left Next's router stuck for the next click. Unit 238, e2e 11/11 desktop.

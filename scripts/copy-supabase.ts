@@ -99,9 +99,10 @@ async function main() {
     ];
     console.log(`Copying into MySQL database ${db?.name}${dryRun ? " (dry run)" : ""}…`);
     const have = await migrations(pool);
-    if (mysqlMigrationsFor(file) !== have) {
+    const need = mysqlMigrationsFor(file);
+    if (need === null || need > have) {
       throw new Error(
-        `Supabase has ${file.migrations} migrations, which needs ${mysqlMigrationsFor(file)} in MySQL; this database has ${have}. Run pnpm db:migrate.`,
+        `Supabase has ${file.migrations} migrations, which needs ${need} in MySQL; this database has ${have}. Run pnpm db:migrate.`,
       );
     }
     if ((await rowsInUse(pool, ownerId)) > 0) {

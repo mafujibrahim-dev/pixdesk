@@ -11,7 +11,7 @@ import mysql from "mysql2/promise";
 
 config({ path: ".env.local", quiet: true });
 
-const EXPECTED_TABLES = 35;
+const EXPECTED_TABLES = 37;
 
 async function one<T>(conn: mysql.Connection, query: string, values: unknown[] = []) {
   const [rows] = await conn.query(query, values);
@@ -79,6 +79,15 @@ async function check(key: "DATABASE_URL" | "MYSQL_LIVE_URL") {
         `  ${owner ? "✓" : "✗"} owner row for ALLOWED_EMAIL ${owner ? "exists" : "missing"}`,
       );
       if (owner) {
+        const auth = await one<{ pw: number; factors: number }>(
+          conn,
+          "select (select count(*) from users where id = ? and password_hash is not null) as pw, (select count(*) from auth_factors where owner_id = ? and verified_at is not null) as factors",
+          [owner.id, owner.id],
+        );
+        console.log(
+          `  ${Number(auth?.pw) ? "✓" : "✗"} password ${Number(auth?.pw) ? "set" : "not set (pnpm owner:create)"}`,
+        );
+        console.log(`  authenticators: ${auth?.factors}`);
         const clients = await one<{ n: number }>(
           conn,
           "select count(*) as n from clients where owner_id = ?",

@@ -4,20 +4,12 @@ import { cookies } from "next/headers";
 import { formatTime } from "@/lib/format";
 import { fill, messages } from "@/lib/i18n";
 import { createRateLimiter } from "@/lib/rate-limit";
-import { serverEnv } from "@/lib/server-env";
-import { createClient } from "@/lib/supabase/server";
 import type { VaultInput, VaultPlatform, vaultInput } from "@/lib/validation/vault";
-import {
-  aadFor,
-  decrypt,
-  encrypt,
-  parseVaultKey,
-  readUnlock,
-  signUnlock,
-  type VaultKey,
-} from "@/lib/vault-crypto";
+import { aadFor, decrypt, encrypt, readUnlock, signUnlock } from "@/lib/vault-crypto";
 import type { z } from "zod";
+import { checkOwnerCode } from "./auth";
 import { db, live, logActivity, schema as s, UserError, type ActionResult, matched } from "./core";
+import { vaultKeys, vaultReady } from "./keys";
 
 const t = messages.vault;
 const UNLOCK_MS = 5 * 60_000;
@@ -25,17 +17,7 @@ const COOKIE = "pd_vault";
 /** Wrong 2FA codes: 5 tries per 15 minutes, like the login. */
 const codeLimiter = createRateLimiter({ limit: 5, windowMs: 15 * 60_000 });
 
-/** Current key first, then the previous one during a rotation. */
-export function vaultKeys(): VaultKey[] {
-  if (!serverEnv.VAULT_KEY) throw new UserError(t.noKey);
-  const keys = [parseVaultKey(serverEnv.VAULT_KEY, serverEnv.VAULT_KEY_VERSION)];
-  if (serverEnv.VAULT_KEY_OLD && serverEnv.VAULT_KEY_OLD_VERSION) {
-    keys.push(parseVaultKey(serverEnv.VAULT_KEY_OLD, serverEnv.VAULT_KEY_OLD_VERSION));
-  }
-  return keys;
-}
-
-export const vaultReady = () => Boolean(serverEnv.VAULT_KEY);
+export { vaultKeys, vaultReady };
 
 export type VaultRow = {
   id: string;
@@ -141,16 +123,6 @@ export async function unlockedUntil(ownerId: string): Promise<number | null> {
   return readUnlock(jar.get(COOKIE)?.value, ownerId, vaultKeys()[0]!);
 }
 
-async function verifyTotp(code: string): Promise<boolean> {
-  const supabase = await createClient();
-  const { data } = await supabase.auth.mfa.listFactors();
-  for (const f of data?.totp.filter((x) => x.status === "verified") ?? []) {
-    const { error } = await supabase.auth.mfa.challengeAndVerify({ factorId: f.id, code });
-    if (!error) return true;
-  }
-  return false;
-}
-
 export type RevealResult = { value: string; until: number } | { needsCode: true };
 
 /**
@@ -168,7 +140,7 @@ export async function reveal(
     if (!v.code) return { ok: true, data: { needsCode: true } };
     const hit = codeLimiter.hit(`vault:${ownerId}`);
     if (!hit.allowed) return { ok: false, error: fill(t.tooMany, { s: hit.retryAfterSec }) };
-    if (!(await verifyTotp(v.code))) return { ok: false, error: t.badCode };
+    if (!(await checkOwnerCode(ownerId, v.code))) return { ok: false, error: t.badCode };
     codeLimiter.reset(`vault:${ownerId}`);
     until = Date.now() + UNLOCK_MS;
     jar.set(COOKIE, signUnlock(ownerId, until, keys[0]!), {

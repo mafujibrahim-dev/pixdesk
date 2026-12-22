@@ -1,53 +1,36 @@
-import type { SupabaseClient, User } from "@supabase/supabase-js";
-import { isAllowedEmail } from "./allowlist";
+import type { SessionCookie } from "./session-cookie";
 
 /**
- * Where a request should go, given the session state.
- * - "login": not signed in
- * - "not-allowed": signed in with an email that is not on the allowlist
- * - "setup-2fa": allowed, but no verified TOTP factor yet
- * - "mfa": allowed, has a factor, but this session hasn't passed the 2FA step (aal1)
- * - "ok": allowed and at aal2
+ * Where a request should go, given the session cookie.
+ * - "login": not signed in (no cookie, or one that's forged or expired)
+ * - "setup-2fa": the password was right, but there's no authenticator yet
+ * - "mfa": the password was right; the 6-digit code is next
+ * - "ok": signed in
+ * Other emails never get a session: the login refuses them before checking any password.
  */
-export type AccessState = "login" | "not-allowed" | "setup-2fa" | "mfa" | "ok";
+export type AccessState = "login" | "setup-2fa" | "mfa" | "ok";
 
-export function resolveAccess(input: {
-  user: Pick<User, "email" | "factors"> | null;
-  allowedEmail: string | undefined;
-  currentLevel: string | null | undefined;
-}): AccessState {
-  const { user, allowedEmail, currentLevel } = input;
-  if (!user) return "login";
-  if (!isAllowedEmail(user.email, allowedEmail)) return "not-allowed";
-  const hasVerifiedTotp = (user.factors ?? []).some(
-    (f) => f.factor_type === "totp" && f.status === "verified",
-  );
-  if (!hasVerifiedTotp) return "setup-2fa";
-  if (currentLevel !== "aal2") return "mfa";
-  return "ok";
-}
-
-/** Reads the session and returns the access state plus the user. */
-export async function getAccess(
-  supabase: SupabaseClient,
-  allowedEmail: string | undefined,
-): Promise<{ state: AccessState; user: User | null }> {
-  // getUser() validates the JWT with Supabase Auth; never trust getSession() alone on the server.
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return { state: "login", user: null };
-
-  const { data: aal } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
-  return {
-    state: resolveAccess({ user, allowedEmail, currentLevel: aal?.currentLevel }),
-    user,
-  };
+export function resolveAccess(session: Pick<SessionCookie, "stage"> | null): AccessState {
+  return session ? session.stage : "login";
 }
 
 export const ACCESS_ROUTES: Record<Exclude<AccessState, "ok">, string> = {
   login: "/login",
-  "not-allowed": "/not-allowed",
   "setup-2fa": "/setup-2fa",
   mfa: "/login/mfa",
 };
+
+/** Sign-in pages: only reachable before the sign-in is finished. */
+export const SIGN_IN_PATHS = ["/login", "/login/mfa", "/setup-2fa"];
+
+/** Pages each access state may see. Everything else redirects to that state's page. */
+export function mayVisit(state: AccessState, path: string): boolean {
+  if (state === "ok") return !SIGN_IN_PATHS.includes(path);
+  return path === ACCESS_ROUTES[state];
+}
+
+/**
+ * Always reachable: the sign-in form posts (they check the session stage themselves), signing
+ * out, and clearing a cookie the database no longer knows.
+ */
+export const ALWAYS_OPEN = ["/auth/login", "/auth/code", "/auth/signout", "/auth/expired"];

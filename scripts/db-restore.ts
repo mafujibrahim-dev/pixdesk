@@ -47,12 +47,14 @@ async function restoreCmd(path: string, replace: boolean, dryRun: boolean) {
   try {
     const have = await migrations(pool);
     const need = mysqlMigrationsFor(file);
-    if (need !== have) {
+    // An older backup restores into a newer database (new columns get their defaults; a
+    // column the database no longer has is refused, and every value is compared anyway).
+    if (need === null || need > have) {
       throw new Error(
         need === null
           ? `This backup is from an older Postgres version (${file.migrations} migrations) that MySQL can't take.`
           : `The backup needs ${need} database migrations, this database has ${have}. ` +
-              "Run pnpm db:migrate (or restore into a matching version) first.",
+              "Run pnpm db:migrate first.",
       );
     }
     if ((await rowsInUse(pool, owner.id)) > 0 && !replace) {

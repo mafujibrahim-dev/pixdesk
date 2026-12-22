@@ -29,7 +29,7 @@ test("an email that is not on the allowlist cannot sign in", async ({ page }) =>
   await expect(
     page.getByRole("alert").filter({ hasText: "Email or password is incorrect." }),
   ).toBeVisible();
-  await expect(page).toHaveURL(/\/login$/);
+  await expect(page).toHaveURL(/\/login(\?|$)/);
 });
 
 test.describe("signed in as the owner", () => {

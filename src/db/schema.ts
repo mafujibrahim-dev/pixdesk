@@ -57,6 +57,9 @@ export const users = mysqlTable(
   {
     id: uuid("id").primaryKey(),
     email: varchar("email", { length: 254 }).notNull(),
+    /** bcrypt ("$2a$…"/"$2b$…"). Null until a password is set (pnpm owner:create). */
+    passwordHash: varchar("password_hash", { length: 100 }),
+    passwordChangedAt: ts("password_changed_at"),
     createdAt: ts("created_at").notNull().default(now),
     updatedAt: ts("updated_at")
       .notNull()
@@ -64,6 +67,58 @@ export const users = mysqlTable(
       .$onUpdate(() => new Date()),
   },
   (t) => [uniqueIndex("users_email_unique").on(t.email)],
+);
+
+/**
+ * Authenticator apps (TOTP). The key is encrypted with VAULT_KEY (AAD "<id>:totp"). A row with
+ * no verified_at is a setup that hasn't been confirmed with a code yet. last_used_step stops a
+ * code from being used twice. Sign-in data: not backed up, not in Trash (removing is immediate).
+ */
+export const authFactors = mysqlTable(
+  "auth_factors",
+  {
+    id: id(),
+    ownerId: uuid("owner_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    name: varchar("name", { length: 60 }).notNull(),
+    secretCipher: text("secret_cipher").notNull(),
+    verifiedAt: ts("verified_at"),
+    lastUsedStep: int("last_used_step"),
+    lastUsedAt: ts("last_used_at"),
+    createdAt: ts("created_at").notNull().default(now),
+    updatedAt: ts("updated_at")
+      .notNull()
+      .default(now)
+      .$onUpdate(() => new Date()),
+  },
+  (t) => [uniqueIndex("auth_factors_owner_name_unique").on(t.ownerId, t.name)],
+);
+
+/**
+ * Signed-in devices. The cookie holds a random token; only its SHA-256 is stored here. stage:
+ * "mfa" (password done, code next), "setup-2fa" (password done, no authenticator yet), "ok".
+ */
+export const sessions = mysqlTable(
+  "sessions",
+  {
+    id: id(),
+    ownerId: uuid("owner_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    tokenHash: char("token_hash", { length: 64 }).notNull(),
+    stage: mysqlEnum("stage", ["mfa", "setup-2fa", "ok"]).notNull(),
+    /** The authenticator that finished this sign-in. */
+    factorId: uuid("factor_id"),
+    failedCodes: tinyint("failed_codes").notNull().default(0),
+    userAgent: varchar("user_agent", { length: 255 }),
+    createdAt: ts("created_at").notNull().default(now),
+    lastSeenAt: ts("last_seen_at").notNull().default(now),
+  },
+  (t) => [
+    uniqueIndex("sessions_token_unique").on(t.tokenHash),
+    index("sessions_owner_idx").on(t.ownerId),
+  ],
 );
 
 /**

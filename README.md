@@ -10,8 +10,9 @@ import, an installable app).
 - Node.js 20.18+ (developed on 26 LTS) and pnpm 10
 - A MySQL database: MariaDB 10.6+ or MySQL 8 (cPanel's MySQL Databases is fine). Use a separate
   database for development.
-- For now, a Supabase project for sign-in only (password + TOTP). The app's own sign-in replaces
-  it in step M2 of [docs/plans/mysql-migration.md](docs/plans/mysql-migration.md).
+- Sign-in is the app's own: password plus a 6-digit code from an authenticator app. Until step M3
+  of [docs/plans/mysql-migration.md](docs/plans/mysql-migration.md), the daily backup files still go
+  to a Supabase Storage bucket (optional).
 
 > **Windows:** if PowerShell says "running scripts is disabled", type `pnpm.cmd` instead of `pnpm`.
 
@@ -28,12 +29,11 @@ import, an installable app).
 
    | Variable                                                         | Where to find it                                           |
    | ---------------------------------------------------------------- | ---------------------------------------------------------- |
-   | `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`      | Supabase → Project Settings → API (sign-in, until M2)      |
-   | `SUPABASE_SERVICE_ROLE_KEY`                                      | Same page. Server/scripts only; never expose it            |
    | `DATABASE_URL`                                                   | `mysql://user:password@host:3306/database` (see below)     |
    | `ALLOWED_EMAIL`                                                  | The only email allowed to sign in                          |
    | `NEXT_PUBLIC_APP_URL`                                            | `http://localhost:3000` locally; your domain in production |
-   | `VAULT_KEY`, `VAULT_KEY_VERSION`                                 | Made by `pnpm vault:init` (see below)                      |
+   | `VAULT_KEY`, `VAULT_KEY_VERSION`                                 | Required. Made by `pnpm vault:init` (see below)            |
+   | `NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`          | Optional, backup files only, until M3 (Supabase → API)     |
    | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `TELEGRAM_MODE` | Optional: `pnpm telegram:init` (see Telegram below)        |
    | `CRON_SECRET`                                                    | Optional: `pnpm cron:init` (see Background jobs below)     |
 
@@ -43,26 +43,21 @@ import, an installable app).
    address must be allowed in cPanel → Remote MySQL.
 
    **Vault key:** `pnpm vault:init` adds a random `VAULT_KEY` to `.env.local` without printing it.
-   Copy it into your password manager and into the live app's environment. **Without it nobody, including you, can
-   read the vault's secrets**, and backups can't bring them back either.
+   Copy it into your password manager and into the live app's environment. It encrypts the vault's
+   secrets and your authenticator keys and signs the session cookie, so **sign-in needs it**.
+   **Without it nobody, including you, can read the vault's secrets**, and backups can't bring them
+   back either. (Lost authenticator keys can be replaced: see "Losing your phone" below.)
 
-3. **Configure Supabase Auth** (Dashboard → Authentication):
-   - _Sign In / Providers → Email:_ turn **off** "Allow new users to sign up". Keep email provider on.
-   - _Multi-Factor:_ make sure **TOTP** is enabled.
-   - _URL Configuration:_ set Site URL to `NEXT_PUBLIC_APP_URL` (needed in production; optional locally).
-
-4. **Create the database tables**
+3. **Create the database tables**
 
    ```bash
    pnpm db:migrate
    pnpm db:check         # read-only: connection, utf8mb4, tables, migrations, triggers, owner
    ```
 
-5. **Turn on the sign-up guard** (Authentication → Hooks → _Before User Created_):
-   choose _Postgres_, schema `public`, function `hook_allowlist_signup`.
-
-6. **Create your account and defaults.** You type the password in the terminal; it is never saved.
-   On Windows you can also double-click `scripts\create-account.cmd`, which opens its own window.
+4. **Create your account and defaults.** You type the password (12 characters or more); only its
+   bcrypt hash is stored. On Windows, double-click `scripts\create-account.cmd`, which opens its
+   own window.
 
    ```bash
    pnpm owner:create
@@ -72,11 +67,13 @@ import, an installable app).
    pnpm db:unseed        # later: removes only the fake data, keeps what you added
    ```
 
-7. **Run it**
+5. **Run it**
    ```bash
    pnpm dev
    ```
-   Open http://localhost:3000, sign in, scan the QR code with your authenticator app, and enter the code.
+   Open http://localhost:3000, sign in, scan the QR code with your authenticator app, and enter the
+   code. Afterwards, **Settings → Security** changes your password, adds or removes authenticator
+   apps, and signs out other devices. A device stays signed in for 30 days after its last use.
 
 ## Using it
 
@@ -217,7 +214,7 @@ pnpm db:restore backups/file.json.gz --replace   # replaces everything; asks you
 ```
 
 It restores into the account for `ALLOWED_EMAIL` (run `pnpm owner:create` first on a new database),
-refuses a backup taken on a different database version (run `pnpm db:migrate` first), and checks
+refuses a backup newer than the database (run `pnpm db:migrate` first), and checks
 every value inside a transaction before committing. Vault secrets come back readable only with the
 same `VAULT_KEY`. Files from Settings → Data (`.json`) and Storage (`.json.gz`) both work, and so do
 backups taken on Supabase before the move to MySQL.
@@ -229,7 +226,18 @@ as `DATABASE_URL`), and Import into an empty database.
 old one as `VAULT_KEY_OLD` in `.env.local`. Save the new key, update all four `VAULT_KEY*` variables
 in the live app's environment, then remove the `_OLD` pair once nothing uses the old key.
 
-## Losing your authenticator
+## Forgot your password, or lost your phone
 
-In Supabase → Authentication → Users → your user, delete the TOTP factor. Your next sign-in sends you to
-2FA setup again.
+- **Forgot your password:** double-click `scripts\create-account.cmd` and type a new one. Every
+  device is signed out.
+- **Lost your phone** (and have no other authenticator in Settings → Security): double-click
+  `scripts\reset-2fa.cmd`. It removes your authenticators (after you type your email) and signs
+  every device out; your next sign-in shows a new QR code. Run `scripts\setup-e2e.cmd` again if you
+  use the browser tests.
+
+Both work on the database directly, so the PC needs access to it (after go-live: cPanel → Remote
+MySQL, add this PC's address for a moment).
+
+**Moving sign-in from Supabase** (done once, in M2): `pnpm auth:copy-supabase --dry-run`, then
+`pnpm auth:copy-supabase`. It copies your bcrypt password hash and your authenticators, so the same
+password and codes keep working.

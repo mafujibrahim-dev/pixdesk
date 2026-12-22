@@ -8,6 +8,8 @@ const PORT = 3100;
 
 export default defineConfig({
   testDir: "./e2e",
+  // Signs the test browsers' sessions out after the run (e2e/global-teardown.ts).
+  globalTeardown: "./e2e/global-teardown.ts",
   fullyParallel: false,
   // One at a time: signed-in tests share one account and must not reuse a 2FA code.
   workers: 1,
@@ -20,9 +22,20 @@ export default defineConfig({
     screenshot: "off",
     video: "off",
   },
+  // " PixDeskE2E" marks the tests' sessions: Settings → Security shows them as "Automated tests",
+  // and the teardown signs exactly those out.
   projects: [
-    { name: "desktop", use: { ...devices["Desktop Chrome"] } },
-    { name: "mobile", use: { ...devices["Pixel 7"] } },
+    {
+      name: "desktop",
+      use: {
+        ...devices["Desktop Chrome"],
+        userAgent: `${devices["Desktop Chrome"].userAgent} PixDeskE2E`,
+      },
+    },
+    {
+      name: "mobile",
+      use: { ...devices["Pixel 7"], userAgent: `${devices["Pixel 7"].userAgent} PixDeskE2E` },
+    },
   ],
   webServer: {
     command: `pnpm dev --port ${PORT}`,

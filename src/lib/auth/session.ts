@@ -1,18 +1,19 @@
 import "server-only";
 import { redirect } from "next/navigation";
 import { cache } from "react";
-import { createClient } from "@/lib/supabase/server";
-import { serverEnv } from "@/lib/server-env";
-import { ACCESS_ROUTES, getAccess } from "./access";
+import { currentSession, touchSession } from "@/server/auth";
+import { ACCESS_ROUTES } from "./access";
 
 /**
- * Returns the signed-in owner, or redirects. The middleware already guards pages;
- * this repeats the check in server code so a matcher mistake can't expose data.
+ * Returns the signed-in owner, or redirects. The middleware only checks the cookie's signature;
+ * this checks the session in the database (so a signed-out device is refused at once).
  * Use `owner.id` to filter every Drizzle query.
  */
 export const requireOwner = cache(async () => {
-  const supabase = await createClient();
-  const { state, user } = await getAccess(supabase, serverEnv.ALLOWED_EMAIL);
-  if (state !== "ok" || !user) redirect(state === "ok" ? "/login" : ACCESS_ROUTES[state]);
-  return { id: user.id, email: user.email ?? "" };
+  const cur = await currentSession();
+  // A signed cookie the database doesn't know: clear it, or the middleware would send it back.
+  if (!cur) redirect("/auth/expired");
+  if (cur.session.stage !== "ok") redirect(ACCESS_ROUTES[cur.session.stage]);
+  await touchSession(cur.session);
+  return { id: cur.user.id, email: cur.user.email, sessionId: cur.session.id };
 });

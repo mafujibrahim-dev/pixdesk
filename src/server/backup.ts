@@ -67,13 +67,15 @@ export async function buildCsvZip(ownerId: string): Promise<Uint8Array> {
 
 function storage() {
   const key = serverEnv.SUPABASE_SERVICE_ROLE_KEY;
-  if (!key) return null;
-  return createSupabase(publicEnv.NEXT_PUBLIC_SUPABASE_URL, key, {
+  const url = publicEnv.NEXT_PUBLIC_SUPABASE_URL;
+  if (!key || !url) return null;
+  return createSupabase(url, key, {
     auth: { persistSession: false, autoRefreshToken: false },
   }).storage;
 }
 
-export const backupsAvailable = () => Boolean(serverEnv.SUPABASE_SERVICE_ROLE_KEY);
+export const backupsAvailable = () =>
+  Boolean(serverEnv.SUPABASE_SERVICE_ROLE_KEY && publicEnv.NEXT_PUBLIC_SUPABASE_URL);
 
 async function ensureBucket(st: NonNullable<ReturnType<typeof storage>>) {
   const { data } = await st.getBucket(BUCKET);
@@ -104,15 +106,23 @@ export async function takeBackup(ownerId: string, kind: "auto" | "manual", now =
     .$returningId();
 
   // Keep the newest 30. Backup files are copies, not your data, so old ones are removed for good.
-  const old = await db
-    .select({ id: s.backups.id, path: s.backups.path })
-    .from(s.backups)
-    .where(eq(s.backups.ownerId, ownerId))
-    .orderBy(desc(s.backups.createdAt))
-    .offset(KEEP);
-  if (old.length) {
-    await st.from(BUCKET).remove(old.map((o) => o.path));
-    for (const o of old) await db.delete(s.backups).where(eq(s.backups.id, o.id));
+  // The backup is saved by now: if tidying up fails, it's tried again next time, and the
+  // backup still counts (otherwise every page load would take another one).
+  try {
+    const old = await db
+      .select({ id: s.backups.id, path: s.backups.path })
+      .from(s.backups)
+      .where(eq(s.backups.ownerId, ownerId))
+      .orderBy(desc(s.backups.createdAt))
+      // MySQL only takes OFFSET together with LIMIT.
+      .limit(1000)
+      .offset(KEEP);
+    if (old.length) {
+      await st.from(BUCKET).remove(old.map((o) => o.path));
+      for (const o of old) await db.delete(s.backups).where(eq(s.backups.id, o.id));
+    }
+  } catch (err) {
+    console.error("[backup] removing old backups failed", (err as Error).message);
   }
   return row!.id;
 }

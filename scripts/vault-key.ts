@@ -54,6 +54,7 @@ async function rotate() {
   const { pool, end } = connect();
   let count = 0;
   let webhooks = 0;
+  let factors = 0;
   const tx = await pool.getConnection();
   try {
     await tx.beginTransaction();
@@ -86,6 +87,16 @@ async function rotate() {
         ]);
         webhooks += 1;
       }
+      // Authenticator keys (sign-in, M2) too.
+      const [auth] = await tx.query("select id, secret_cipher from auth_factors for update");
+      for (const a of auth as { id: string; secret_cipher: string }[]) {
+        const aad = `${a.id}:totp`;
+        await tx.query("update auth_factors set secret_cipher = ? where id = ?", [
+          encrypt(decrypt(a.secret_cipher, keys, aad), next, aad),
+          a.id,
+        ]);
+        factors += 1;
+      }
       await tx.commit();
     } catch (err) {
       await tx.rollback();
@@ -106,7 +117,7 @@ async function rotate() {
     "utf8",
   );
   console.log(
-    `✓ Re-encrypted ${count} vault entr${count === 1 ? "y" : "ies"} and ${webhooks} webhook secret(s) with key version ${next.version}.`,
+    `✓ Re-encrypted ${count} vault entr${count === 1 ? "y" : "ies"}, ${webhooks} webhook secret(s) and ${factors} authenticator key(s) with key version ${next.version}.`,
   );
   console.log("  .env.local now has the new VAULT_KEY (and the old one as VAULT_KEY_OLD).");
   console.log("  Save the new key in your password manager and update the live app's VAULT_KEY,");

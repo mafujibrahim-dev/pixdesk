@@ -3,6 +3,7 @@ import { getTableConfig, MySqlTable } from "drizzle-orm/mysql-core";
 import { describe, expect, it } from "vitest";
 import * as schema from "@/db/schema";
 import {
+  AUTH_TABLES,
   BACKUP_TABLES,
   checkBackup,
   mysqlMigrationsFor,
@@ -21,7 +22,7 @@ describe("backup tables", () => {
       .filter((c) => c.columns.some((col) => col.name === "owner_id"))
       .map((c) => c.name)
       .sort();
-    expect([...BACKUP_TABLES, ...NOT_BACKED_UP].sort()).toEqual(owned);
+    expect([...BACKUP_TABLES, ...NOT_BACKED_UP, ...AUTH_TABLES].sort()).toEqual(owned);
   });
   it("list parents before children", () => {
     const at = (t: string) => BACKUP_TABLES.indexOf(t as never);

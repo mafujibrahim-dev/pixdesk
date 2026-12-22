@@ -1,103 +1,51 @@
-"use client";
-
-import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Button } from "@/components/ui/button";
+import type { Metadata } from "next";
+import { redirect } from "next/navigation";
+import QRCode from "qrcode";
 import { messages } from "@/lib/i18n";
-import { createClient } from "@/lib/supabase/client";
+import { currentSession, pendingFactor } from "@/server/auth";
 import { AuthCard } from "../auth-card";
-import { CodeInput } from "../code-input";
+import { CodeFields } from "../code-fields";
+
+export const metadata: Metadata = { title: "Set up two-factor authentication" };
 
 const t = messages.auth;
 
-type Enrolment = { factorId: string; qrCode: string; secret: string };
-
-export default function SetupTwoFactorPage() {
-  const router = useRouter();
-  const [enrolment, setEnrolment] = useState<Enrolment | null>(null);
-  const [code, setCode] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [pending, setPending] = useState(false);
-  const started = useRef(false);
-
-  useEffect(() => {
-    // Strict Mode runs effects twice in dev; enrol only once.
-    if (started.current) return;
-    started.current = true;
-
-    (async () => {
-      const supabase = createClient();
-      // Remove unfinished factors from earlier attempts so enrol doesn't fail on a name clash.
-      const { data: existing } = await supabase.auth.mfa.listFactors();
-      for (const f of existing?.all ?? []) {
-        if (f.status === "unverified") await supabase.auth.mfa.unenroll({ factorId: f.id });
-      }
-      const { data, error: enrolError } = await supabase.auth.mfa.enroll({
-        factorType: "totp",
-        friendlyName: `PixDesk ${new Date().toISOString().slice(0, 10)}`,
-      });
-      if (enrolError || !data) {
-        setError(enrolError?.message ?? "Could not start 2FA setup.");
-        return;
-      }
-      setEnrolment({ factorId: data.id, qrCode: data.totp.qr_code, secret: data.totp.secret });
-    })();
-  }, []);
-
-  async function onSubmit(e: FormEvent) {
-    e.preventDefault();
-    if (!enrolment) return;
-    setPending(true);
-    setError(null);
-    const supabase = createClient();
-    const { error: verifyError } = await supabase.auth.mfa.challengeAndVerify({
-      factorId: enrolment.factorId,
-      code,
-    });
-    if (verifyError) {
-      setError(t.invalidCode);
-      setCode("");
-      setPending(false);
-      return;
-    }
-    router.replace("/dashboard");
-    router.refresh();
-  }
+/** First sign-in without an authenticator: scan, then confirm with the code it shows. */
+export default async function SetupTwoFactorPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ e?: string }>;
+}) {
+  const cur = await currentSession();
+  if (cur?.session.stage === "ok") redirect("/dashboard");
+  if (!cur || cur.session.stage !== "setup-2fa") redirect("/auth/expired");
+  const { e } = await searchParams;
+  const pending = await pendingFactor(cur.user.id, cur.user.email);
+  const svg = await QRCode.toString(pending.url, { type: "svg", margin: 1 });
 
   return (
     <AuthCard title={t.setupTitle} description={t.setupHelp}>
-      <form onSubmit={onSubmit} className="space-y-4">
-        <div className="flex justify-center">
-          {enrolment ? (
-            // Supabase returns the QR code as an SVG data URI.
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={enrolment.qrCode}
-              alt="2FA QR code"
-              className="size-48 rounded-md bg-white p-2"
-            />
-          ) : (
-            <div className="bg-muted size-48 animate-pulse rounded-md" />
-          )}
-        </div>
-        {enrolment ? (
-          <p className="text-muted-foreground text-xs break-all">
-            {t.setupSecret} <code className="text-foreground">{enrolment.secret}</code>
-          </p>
-        ) : null}
-        <CodeInput value={code} onChange={setCode} />
-        {error ? (
-          <p role="alert" className="text-destructive text-sm">
-            {error}
-          </p>
-        ) : null}
-        <Button
-          type="submit"
-          className="w-full"
-          disabled={!enrolment || pending || code.length !== 6}
-        >
-          {pending ? t.verifying : t.verify}
-        </Button>
+      <div className="mb-4 flex justify-center">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={`data:image/svg+xml;utf8,${encodeURIComponent(svg)}`}
+          alt={t.qrAlt}
+          className="size-48 rounded-md bg-white p-2"
+        />
+      </div>
+      <p className="text-muted-foreground mb-4 text-xs break-all">
+        {t.setupSecret} <code className="text-foreground">{pending.secret}</code>
+      </p>
+      <CodeFields
+        step="setup"
+        factors={[{ id: pending.id, name: pending.name }]}
+        selected={pending.id}
+        error={e === "code" ? t.invalidCode : undefined}
+      />
+      <form action="/auth/signout" method="post" className="mt-4 text-center">
+        <button type="submit" className="text-muted-foreground text-sm underline">
+          {messages.header.signOut}
+        </button>
       </form>
     </AuthCard>
   );

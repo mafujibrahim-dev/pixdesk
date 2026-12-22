@@ -1,19 +1,14 @@
-"use client";
-
-import { useActionState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { messages } from "@/lib/i18n";
-import { signIn, type LoginState } from "./actions";
 
 const t = messages.auth;
 
-export function LoginForm() {
-  const [state, formAction, pending] = useActionState<LoginState, FormData>(signIn, {});
-
+/** A plain form: it posts to /auth/login, which answers with the next page (see auth-forms.ts). */
+export function LoginForm({ error }: { error?: string }) {
   return (
-    <form action={formAction} className="space-y-4">
+    <form method="post" action="/auth/login" className="space-y-4">
       <div className="space-y-2">
         <Label htmlFor="email">{t.email}</Label>
         <Input id="email" name="email" type="email" autoComplete="email" required autoFocus />
@@ -28,13 +23,13 @@ export function LoginForm() {
           required
         />
       </div>
-      {state.error ? (
+      {error ? (
         <p role="alert" className="text-destructive text-sm">
-          {state.error}
+          {error}
         </p>
       ) : null}
-      <Button type="submit" className="w-full" disabled={pending}>
-        {pending ? t.signingIn : t.signIn}
+      <Button type="submit" className="w-full">
+        {t.signIn}
       </Button>
     </form>
   );

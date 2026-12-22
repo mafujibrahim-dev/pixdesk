@@ -2,11 +2,11 @@
  * Shared helpers for CLI scripts. Scripts run outside Next.js, so they build their own
  * DB client instead of importing src/db (which is marked server-only).
  */
-import { createClient } from "@supabase/supabase-js";
 import { config } from "dotenv";
 import { drizzle } from "drizzle-orm/mysql2";
 import mysql from "mysql2/promise";
 import * as schema from "../src/db/schema";
+import { parseVaultKey, type VaultKey } from "../src/lib/vault-crypto";
 
 config({ path: ".env.local" });
 
@@ -52,26 +52,26 @@ export function matched(result: unknown): number {
   return (header as { affectedRows?: number } | undefined)?.affectedRows ?? 0;
 }
 
-export function adminClient() {
-  return createClient(
-    requireEnv("NEXT_PUBLIC_SUPABASE_URL"),
-    requireEnv("SUPABASE_SERVICE_ROLE_KEY"),
-    { auth: { persistSession: false, autoRefreshToken: false } },
-  );
+/** Your user id in the database (the users table), or null. */
+export async function findUserId(email: string): Promise<string | null> {
+  const { pool, end } = connect();
+  try {
+    const [rows] = await pool.query("select id from users where email = ?", [
+      email.trim().toLowerCase(),
+    ]);
+    return (rows as { id: string }[])[0]?.id ?? null;
+  } finally {
+    await end();
+  }
 }
 
-/** Finds the Supabase user id for an email, or null. */
-export async function findUserId(email: string): Promise<string | null> {
-  const admin = adminClient();
-  const target = email.trim().toLowerCase();
-  for (let page = 1; page < 50; page++) {
-    const { data, error } = await admin.auth.admin.listUsers({ page, perPage: 200 });
-    if (error) throw error;
-    const hit = data.users.find((u) => u.email?.toLowerCase() === target);
-    if (hit) return hit.id;
-    if (data.users.length < 200) return null;
+/** VAULT_KEY (and VAULT_KEY_OLD during a rotation) from .env.local. Never printed. */
+export function vaultKeysFromEnv(): VaultKey[] {
+  const keys = [parseVaultKey(requireEnv("VAULT_KEY"), Number(process.env.VAULT_KEY_VERSION ?? 1))];
+  if (process.env.VAULT_KEY_OLD && process.env.VAULT_KEY_OLD_VERSION) {
+    keys.push(parseVaultKey(process.env.VAULT_KEY_OLD, Number(process.env.VAULT_KEY_OLD_VERSION)));
   }
-  return null;
+  return keys;
 }
 
 export { schema };

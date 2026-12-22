@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { isAllowedEmail } from "./allowlist";
-import { resolveAccess } from "./access";
+import { mayVisit, resolveAccess } from "./access";
 
 const OWNER = "owner@example.com";
 
@@ -25,57 +25,28 @@ describe("isAllowedEmail", () => {
 });
 
 describe("resolveAccess", () => {
-  const verified = [{ factor_type: "totp", status: "verified" }] as never;
-  const unverified = [{ factor_type: "totp", status: "unverified" }] as never;
-
-  it("sends signed-out visitors to login", () => {
-    expect(resolveAccess({ user: null, allowedEmail: OWNER, currentLevel: null })).toBe("login");
+  it("sends visitors without a valid cookie to login", () => {
+    expect(resolveAccess(null)).toBe("login");
   });
 
-  it("blocks any other account even with 2FA done", () => {
-    expect(
-      resolveAccess({
-        user: { email: "other@example.com", factors: verified },
-        allowedEmail: OWNER,
-        currentLevel: "aal2",
-      }),
-    ).toBe("not-allowed");
+  it("follows the stage the cookie carries", () => {
+    expect(resolveAccess({ stage: "mfa" })).toBe("mfa");
+    expect(resolveAccess({ stage: "setup-2fa" })).toBe("setup-2fa");
+    expect(resolveAccess({ stage: "ok" })).toBe("ok");
+  });
+});
+
+describe("mayVisit", () => {
+  it("keeps a half-finished sign-in on its own page", () => {
+    expect(mayVisit("mfa", "/login/mfa")).toBe(true);
+    expect(mayVisit("mfa", "/dashboard")).toBe(false);
+    expect(mayVisit("setup-2fa", "/login/mfa")).toBe(false);
+    expect(mayVisit("login", "/settings")).toBe(false);
   });
 
-  it("requires 2FA setup when no verified factor exists", () => {
-    expect(
-      resolveAccess({
-        user: { email: OWNER, factors: [] },
-        allowedEmail: OWNER,
-        currentLevel: "aal1",
-      }),
-    ).toBe("setup-2fa");
-    expect(
-      resolveAccess({
-        user: { email: OWNER, factors: unverified },
-        allowedEmail: OWNER,
-        currentLevel: "aal1",
-      }),
-    ).toBe("setup-2fa");
-  });
-
-  it("requires the 2FA code when the session is only aal1", () => {
-    expect(
-      resolveAccess({
-        user: { email: OWNER, factors: verified },
-        allowedEmail: OWNER,
-        currentLevel: "aal1",
-      }),
-    ).toBe("mfa");
-  });
-
-  it("lets the owner in at aal2", () => {
-    expect(
-      resolveAccess({
-        user: { email: OWNER, factors: verified },
-        allowedEmail: OWNER,
-        currentLevel: "aal2",
-      }),
-    ).toBe("ok");
+  it("keeps a signed-in session off the sign-in pages", () => {
+    expect(mayVisit("ok", "/dashboard")).toBe(true);
+    expect(mayVisit("ok", "/login")).toBe(false);
+    expect(mayVisit("ok", "/setup-2fa")).toBe(false);
   });
 });

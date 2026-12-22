@@ -48,6 +48,12 @@ export const NOT_BACKED_UP = [
   "telegram_pending",
 ] as const;
 
+/**
+ * Sign-in data (authenticators, signed-in devices): never in backups, copies or restores.
+ * Restoring an old session or 2FA key would undo a sign-out or a removed authenticator.
+ */
+export const AUTH_TABLES = ["auth_factors", "sessions"] as const;
+
 /** Every table a full copy holds, in the order restore inserts them (parents first). */
 export const RESTORE_ORDER = [...BACKUP_TABLES, ...NOT_BACKED_UP] as const;
 export type CopyTable = (typeof RESTORE_ORDER)[number];

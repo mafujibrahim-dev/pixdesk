@@ -7,6 +7,7 @@ import {
   Webhook,
   LayoutTemplate,
   Percent,
+  ShieldCheck,
   Trash2,
   type LucideIcon,
 } from "lucide-react";
@@ -22,6 +23,12 @@ export const metadata: Metadata = { title: t.title };
 const SECTIONS: { href: string; icon: LucideIcon; title: string; body: string }[] = [
   { href: "/settings/business", icon: Building2, title: t.businessTitle, body: t.businessBody },
   { href: "/settings/money", icon: Percent, title: t.moneyTitle, body: t.moneyBody },
+  {
+    href: "/settings/security",
+    icon: ShieldCheck,
+    title: messages.security.title,
+    body: messages.security.settingsBody,
+  },
   {
     href: "/settings/templates",
     icon: LayoutTemplate,
