@@ -3,8 +3,10 @@ import { timingSafeEqual } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { serverEnv } from "@/lib/server-env";
 import { todayKey } from "@/lib/time";
+import { takeBackup } from "./backup";
 import { db, schema as s } from "./core";
 import { syncNotifications } from "./notifications";
+import { pruneLimits } from "./limits";
 import { weeklyOffsite } from "./offsite";
 import { maybeSendDigest, pruneTelegram, sendAlerts } from "./telegram";
 import { dispatchWebhooks, pruneWebhooks, queueOverdueTasks } from "./webhooks";
@@ -34,6 +36,7 @@ export async function runTick(now = new Date()) {
   if (now.getTime() - lastPrune > 3_600_000) {
     lastPrune = now.getTime();
     await pruneWebhooks();
+    await pruneLimits().catch((err) => console.error("[tick] prune limits", err));
     await pruneTelegram().catch((err) => console.error("[tick] prune telegram", err));
   }
 }
@@ -75,6 +78,12 @@ export async function handleCron(req: Request): Promise<Response> {
     return Response.json({ error: "unauthorized" }, { status: 401 });
   }
   const started = Date.now();
+  // Before a release changes the database, deploy.sh asks the running version for a backup.
+  if (new URL(req.url).searchParams.get("do") === "backup") {
+    const owners = await db.select({ ownerId: s.settings.ownerId }).from(s.settings);
+    for (const { ownerId } of owners) await takeBackup(ownerId, "manual");
+    return Response.json({ ok: true, backups: owners.length });
+  }
   await runTick();
   return Response.json({ ok: true, ms: Date.now() - started });
 }

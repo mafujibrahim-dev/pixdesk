@@ -58,6 +58,7 @@ export const en = {
     setupSecret: "Can't scan? Enter this key manually:",
     qrAlt: "QR code for your authenticator app",
     locked: "Too many wrong codes. Sign in again.",
+    tooManyCodes: "Too many wrong codes. Try again in {minutes} minutes.",
   },
   empty: {
     dashboard: {

@@ -10,6 +10,8 @@ const config = [
     ignores: [
       ".next/**",
       ".next-e2e/**",
+      ".next-build/**",
+      "dist/**",
       "node_modules/**",
       "drizzle/**",
       "playwright-report/**",
@@ -18,6 +20,11 @@ const config = [
     ],
   },
   ...compat.extends("next/core-web-vitals", "next/typescript", "prettier"),
+  {
+    // Started by the server's Node directly: plain CommonJS, no build step.
+    files: ["deploy/server/*.js"],
+    rules: { "@typescript-eslint/no-require-imports": "off" },
+  },
 ];
 
 export default config;

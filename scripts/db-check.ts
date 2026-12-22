@@ -11,7 +11,7 @@ import mysql from "mysql2/promise";
 
 config({ path: ".env.local", quiet: true });
 
-const EXPECTED_TABLES = 37;
+const EXPECTED_TABLES = 38;
 
 async function one<T>(conn: mysql.Connection, query: string, values: unknown[] = []) {
   const [rows] = await conn.query(query, values);

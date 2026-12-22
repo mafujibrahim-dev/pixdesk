@@ -45,7 +45,7 @@ const raw = {
 };
 
 /**
- * `next build` loads every route to collect its settings, but the build (Docker on Railway)
+ * `next build` loads every route to collect its settings, but the build (on GitHub)
  * has no secrets: there the values are optional. The running server checks them strictly.
  */
 const building = process.env.NEXT_PHASE === "phase-production-build";

@@ -1,6 +1,7 @@
 /**
- * Small fixed-window rate limiter kept in memory. Enough for a single-user app on one
- * instance; Supabase Auth applies its own limits behind it.
+ * Small fixed-window rate limiter kept in memory, for traffic that is only a nuisance (API calls,
+ * lead forms). It starts over when the app restarts: signing in and the vault use
+ * src/server/limits.ts (counted in the database).
  */
 export type RateLimiter = {
   /** Records one attempt. Returns whether it is allowed and seconds until the window resets. */

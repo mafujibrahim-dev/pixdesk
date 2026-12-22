@@ -28,6 +28,9 @@ export async function POST(request: NextRequest) {
   if (result === "ok") return goTo(request, "/dashboard");
   if (result === "locked") return goTo(request, "/login", { e: "locked" });
   if (result === "gone") return goTo(request, "/auth/expired");
+  if (typeof result === "object") {
+    return goTo(request, back, { e: "wait", s: String(result.waitSec), f: factorId });
+  }
   // Back to the code page, on the authenticator just tried.
   return goTo(request, back, { e: "code", f: factorId });
 }

@@ -3,19 +3,24 @@ import { and, desc, eq, sql } from "drizzle-orm";
 import { cookies } from "next/headers";
 import { formatTime } from "@/lib/format";
 import { fill, messages } from "@/lib/i18n";
-import { createRateLimiter } from "@/lib/rate-limit";
 import type { VaultInput, VaultPlatform, vaultInput } from "@/lib/validation/vault";
 import { aadFor, decrypt, encrypt, readUnlock, signUnlock } from "@/lib/vault-crypto";
 import type { z } from "zod";
 import { checkOwnerCode } from "./auth";
 import { db, live, logActivity, schema as s, UserError, type ActionResult, matched } from "./core";
 import { vaultKeys, vaultReady } from "./keys";
+import { clearLimits, hitLimits, type Limit } from "./limits";
 
 const t = messages.vault;
 const UNLOCK_MS = 5 * 60_000;
 const COOKIE = "pd_vault";
 /** Wrong 2FA codes: 5 tries per 15 minutes, like the login. */
-const codeLimiter = createRateLimiter({ limit: 5, windowMs: 15 * 60_000 });
+const codeLimit = (ownerId: string): Limit => ({
+  kind: "vault:account",
+  who: ownerId,
+  max: 5,
+  windowMs: 15 * 60_000,
+});
 
 export { vaultKeys, vaultReady };
 
@@ -138,10 +143,10 @@ export async function reveal(
   let until = readUnlock(jar.get(COOKIE)?.value, ownerId, keys[0]!);
   if (!until) {
     if (!v.code) return { ok: true, data: { needsCode: true } };
-    const hit = codeLimiter.hit(`vault:${ownerId}`);
-    if (!hit.allowed) return { ok: false, error: fill(t.tooMany, { s: hit.retryAfterSec }) };
+    const hit = await hitLimits([codeLimit(ownerId)]);
+    if (!hit.allowed) return { ok: false, error: fill(t.tooMany, { s: hit.waitSec }) };
     if (!(await checkOwnerCode(ownerId, v.code))) return { ok: false, error: t.badCode };
-    codeLimiter.reset(`vault:${ownerId}`);
+    await clearLimits([codeLimit(ownerId)]);
     until = Date.now() + UNLOCK_MS;
     jar.set(COOKIE, signUnlock(ownerId, until, keys[0]!), {
       httpOnly: true,

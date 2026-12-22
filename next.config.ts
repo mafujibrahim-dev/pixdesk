@@ -8,12 +8,16 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
-  // Standalone output keeps the Docker image small. Only on in Docker: on Windows it needs
-  // symlink rights that a normal user doesn't have.
+  // Standalone output: the app with only the packages it needs, for the release package. Only
+  // on in the GitHub build: on Windows it needs symlink rights that a normal user doesn't have.
   output: process.env.BUILD_STANDALONE === "1" ? "standalone" : undefined,
   // The e2e server builds into its own folder so it can run beside `pnpm dev`.
   distDir: process.env.NEXT_DIST_DIR || ".next",
   poweredByHeader: false,
+  // No page uses next/image, so its optimizer stays off and its 19 MB library (the package's only
+  // compiled file) stays out of the release.
+  images: { unoptimized: true },
+  outputFileTracingExcludes: { "*": ["**/node_modules/**/sharp/**", "**/node_modules/**/@img/**"] },
   // The PDF renderer runs as plain Node code, not bundled.
   serverExternalPackages: ["@react-pdf/renderer"],
   // CSV import sends up to 5,000 mapped rows to a Server Action (default limit: 1 MB).

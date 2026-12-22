@@ -19,6 +19,8 @@ export default async function globalTeardown() {
   const conn = await mysql.createConnection({ uri: url });
   try {
     await conn.query("delete from sessions where user_agent like '%PixDeskE2E%'");
+    // Attempts the tests made count against you too: a stopped run could leave you waiting.
+    await conn.query("delete from rate_limits");
 
     const list = "test-results/created-backups.txt";
     const ids = existsSync(list)

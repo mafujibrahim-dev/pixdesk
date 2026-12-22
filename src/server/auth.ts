@@ -2,6 +2,7 @@ import "server-only";
 import { and, asc, desc, eq, isNotNull, isNull, lt, ne, or } from "drizzle-orm";
 import { cookies, headers } from "next/headers";
 import { isAllowedEmail } from "@/lib/auth/allowlist";
+import { DEVICE_COOKIE, DEVICE_DAYS, readDevice, signDevice } from "@/lib/auth/device-cookie";
 import { checkPassword } from "@/lib/auth/password";
 import {
   expiresFor,
@@ -22,6 +23,7 @@ import { todayKey } from "@/lib/time";
 import { decrypt, encrypt } from "@/lib/vault-crypto";
 import { db, matched, schema as s } from "./core";
 import { vaultKeys } from "./keys";
+import { clearLimits, hitLimits, type Limit } from "./limits";
 
 /*
  * Sign-in without Supabase: password (bcrypt), then a code from an authenticator app (TOTP),
@@ -173,7 +175,7 @@ async function spendCode(factor: FactorRow, code: string): Promise<boolean> {
   return matched(res) === 1;
 }
 
-export type CodeResult = "ok" | "wrong" | "locked" | "gone";
+export type CodeResult = "ok" | "wrong" | "locked" | "gone" | { waitSec: number };
 
 async function wrongCode(cur: CurrentSession): Promise<"wrong" | "locked"> {
   const failed = cur.session.failedCodes + 1;
@@ -201,6 +203,22 @@ async function finish(cur: CurrentSession, factorId: string) {
     .where(and(eq(se.id, cur.session.id), eq(se.stage, cur.session.stage)));
   if (matched(res) !== 1) throw new Error("The sign-in changed meanwhile");
   await setCookie(token, "ok");
+  (await cookies()).set(
+    DEVICE_COOKIE,
+    await signDevice((await knownDevice()) ?? crypto.randomUUID(), await key()),
+    {
+      httpOnly: true,
+      sameSite: "lax",
+      secure: secureCookies(),
+      path: "/",
+      maxAge: DEVICE_DAYS * 86_400,
+    },
+  );
+}
+
+/** The id of a browser that has finished a sign-in before, or null. */
+export async function knownDevice(): Promise<string | null> {
+  return readDevice((await cookies()).get(DEVICE_COOKIE)?.value, await key());
 }
 
 /** The code step of a sign-in. */
@@ -211,7 +229,18 @@ export async function finishSignIn(factorId: string, code: string): Promise<Code
     .select()
     .from(f)
     .where(and(eq(f.id, factorId), eq(f.ownerId, cur.user.id), isNotNull(f.verifiedAt)));
+  // Counted across sign-ins: whoever has the password could otherwise start over after every
+  // 5 wrong codes and guess on forever.
+  const device = await knownDevice();
+  const limit: Limit = {
+    ...(device ? { kind: "code:device", who: device } : { kind: "code:account", who: cur.user.id }),
+    max: 10,
+    windowMs: 3_600_000,
+  };
+  const { allowed, waitSec } = await hitLimits([limit]);
+  if (!allowed) return { waitSec };
   if (factor && (await spendCode(factor, code))) {
+    await clearLimits([limit]);
     await finish(cur, factor.id);
     return "ok";
   }

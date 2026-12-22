@@ -122,6 +122,16 @@ export const sessions = mysqlTable(
 );
 
 /**
+ * Attempt counts for signing in (src/server/limits.ts). No owner: they are counted before anyone is
+ * signed in. `count` must stay before `reset_at` (see hitLimits). Never backed up.
+ */
+export const rateLimits = mysqlTable("rate_limits", {
+  key: varchar("key_name", { length: 80 }).primaryKey(),
+  count: int("count").notNull(),
+  resetAt: ts("reset_at").notNull(),
+});
+
+/**
  * Every table: uuid id, owner_id (the user), timestamps (UTC), and deleted_at for soft delete
  * (Trash keeps rows for 30 days).
  */

@@ -1,7 +1,7 @@
 /**
  * pnpm vault:init   Adds a new random VAULT_KEY to .env.local if there isn't one. Never prints it.
  * pnpm vault:rotate Makes a new key, re-encrypts every vault value with it, and keeps the old key
- *                   as VAULT_KEY_OLD so a running app (Railway) can still read values until you
+ *                   as VAULT_KEY_OLD so a running app (the live site) can still read values until you
  *                   update its env. Never prints a key or a secret.
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";

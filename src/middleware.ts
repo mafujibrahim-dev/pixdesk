@@ -59,6 +59,6 @@ export const config = {
   // Run on every page except static files, images, app icons, the service worker and the
   // offline page (the browser fetches those without a session).
   matcher: [
-    "/((?!_next/static|_next/image|favicon.ico|manifest.webmanifest|icons/|icon$|apple-icon|sw\\.js|offline\\.html|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)",
+    "/((?!_next/static|_next/image|favicon.ico|manifest.webmanifest|release\\.json|icons/|icon$|apple-icon|sw\\.js|offline\\.html|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)",
   ],
 };
