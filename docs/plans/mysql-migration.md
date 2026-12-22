@@ -1,6 +1,6 @@
 # Plan: move PixDesk from Supabase to cPanel (MySQL)
 
-Status: **M1 done (2026-12-20), M2, M3 and M4 done (2026-12-22). M5 needs its plan and a "go".** Each step gets its own go.
+Status: **M1 done (2026-12-20), M2, M3 and M4 done (2026-12-22). M5 planned below, waiting for "go".** Each step gets its own go.
 
 **Why:** the app will run on cPanel "Setup Node.js App" (Node 22) at https://crm.pixgads.com, and
 that server can't reach Supabase (ports 6543 and 5432 are blocked). So the database, sign-in and
@@ -278,6 +278,97 @@ phone size, on the dev server and on a production build.
 - Nothing in the app had to change. A tap on the phone menu in the first moment after a page
   appears does nothing until its JavaScript is there: 0.02–0.1 s, about 0.25 s on a slow phone.
 
+## M5 in detail (plan)
+
+**What you get:** PixDesk running at https://crm.pixgads.com, with a button in GitHub that puts a new
+version online. It's a test deploy: you can sign in and use it, and M6 makes it the real one.
+
+**Checked on 2026-12-22**
+
+- crm.pixgads.com points at the cPanel server and has a valid https certificate. It shows a folder
+  listing with one leftover file, `dbtest.php` (our port test from 19 December): delete it.
+- The app is about 47 MB. 19 MB of that is `sharp`, an image library PixDesk never uses. Without it
+  the package is about 28 MB and has no machine-specific files left.
+- Memory: 270 MB after starting, 356 MB after opening every page and making a PDF (measured on
+  Windows; Linux will differ somewhat). The hosting limit should be at least 512 MB, better 1 GB.
+- The build needs no secrets and contains none (M4), so GitHub never gets your keys.
+- LiteSpeed restarts an app when its `tmp/restart.txt` changes, and writes its errors to `stderr.log`.
+
+**First: safe on a public address (M5a)**
+
+- **Sign-in limit.** Today's "5 attempts per 15 minutes" is counted in the app's memory and per
+  visitor address. That's fine on your PC, but on the server the count would restart with the app,
+  and a visitor can fake the address header we read. It moves to the database, with an overall cap
+  that doesn't depend on the address. The vault's code limit moves too. (Your password and the
+  one-time code still stand behind it.)
+- The unused image library and the Railway leftovers go (`railway.json`, its script, the Dockerfile).
+- A small version file shows which release is live.
+
+**How a release works**
+
+1. You press **Run workflow** in GitHub (Q2). It runs the unit tests, builds on Linux, starts the
+   built app there and checks that the sign-in page answers. Only then does it pack one file with
+   a checksum.
+2. GitHub uploads that file over encrypted FTP into a folder that only receives files (Q3).
+3. A cron job on the server runs every 5 minutes. It checks the checksum, unpacks the release
+   next to the current one, saves a backup if the database needs changes and applies them (Q4),
+   switches over and restarts the app. If a step fails, the current version stays online.
+4. GitHub waits until the site reports the new version, and shows failure if it doesn't.
+
+The last 3 releases stay (about 90 MB); going back is one small file in the cPanel File Manager.
+The same cron job calls `/api/cron`, so reminders, retainers and backups keep running while nobody
+has PixDesk open: the server may stop an idle app.
+
+**Folders on the server** (all outside the website folder)
+
+| Folder                                 | What's in it                                         |
+| -------------------------------------- | ---------------------------------------------------- |
+| `/home/<cPanel user>/pixdesk`          | Startup file, deploy script, releases, settings file |
+| `/home/<cPanel user>/pixdesk/incoming` | Where uploads land; the FTP account sees only this   |
+| `/home/<cPanel user>/pixdesk-backups`  | `BACKUP_DIR`: a deploy never touches it              |
+
+**Settings and keys:** `pnpm live:env` writes one settings file on your PC without showing its
+contents (database address, `VAULT_KEY`, your email, a new cron secret, the backup folder). You
+upload it in File Manager, readable only by your cPanel user, and delete the copy on your PC. The
+`VAULT_KEY` is the same as today: your vault and sign-in codes are encrypted with it.
+
+**Your part, with exact clicks from me when we get there**
+
+1. Tell me two numbers from cPanel: the memory limit (Resource Usage) and the free disk space.
+2. File Manager: upload the starter package and the settings file; delete `dbtest.php`.
+3. Setup Node.js App: create the app (Node 22, Production, crm.pixgads.com, startup file `app.js`).
+4. Cron Jobs: add one line that I give you.
+5. The first release goes in by hand, so we see it work before adding any automation.
+6. Then create the FTP account for `incoming` and save its details as GitHub secrets.
+
+I don't create accounts or type passwords for you: steps 3, 4 and 6 are yours.
+
+**Order:** M5a safety and clean-up · M5b package and GitHub build (needs nothing from you) · M5c
+server scripts and the settings file, rehearsed on this PC · M5d your cPanel steps and the first
+release by hand · M5e upload from GitHub, a second release and a test of going back · M5f checks.
+
+**Checks at the real address (M5f):** sign-in with your phone; every page at desktop and phone size;
+wrong passwords are stopped, also with faked addresses; the cron job runs after the app was idle;
+a backup lands in the folder; the API, a lead link and the calendar feed over https; memory use.
+
+**Not certain until we try it on your server:** how soon a restart takes effect, how long an idle app
+keeps running, how many copies the server starts, and whether the host lets GitHub's computers in
+by FTP. If FTP is blocked, you upload the same file in File Manager; the rest stays the same.
+
+**M5 questions**
+
+1. **Which database during the test?** _(Recommended: `pixgads_crm_dev`, the one you use now, so you see
+   your real data and can compare. Your PC and the site can run side by side: each background job
+   is claimed in the database, so nothing happens twice. It does mean your data is reachable at
+   the public address, behind your password and code, from M5 on. The alternative is the empty
+   live database with a fresh account.)_
+2. **When does a new version go online?** _(Recommended: only when you press the button in GitHub. The
+   alternative, after every push, can surprise you in the middle of work.)_
+3. **How does it get to the server?** _(Recommended: a separate FTP account that can only see
+   `incoming`. The alternative: you upload each release yourself in File Manager.)_
+4. **Database changes during a release:** automatic, after a backup? _(Recommended: yes. After go-live
+   your PC can no longer reach the live database, and cPanel has no terminal.)_
+
 ## Questions
 
 1. **Search without typo forgiveness** (part-of-word matching, ranked): fine? _(Recommended: yes.
@@ -297,8 +388,8 @@ phone size, on the dev server and on a production build.
 - Before M1: Settings → Data → **Download backup (JSON)** and keep the file.
 - M2: sign in once after the switch. Nothing to scan if you keep your authenticator (M2 Q1).
 - M3: nothing. (The off-site copy starts in M6, once the bot is linked.)
-- M5: create the Node.js app in cPanel and, if you choose FTP, an FTP account (details as GitHub
-  secrets); tell me the cPanel memory limit (Resource Usage).
+- M5: tell me the memory limit and free disk space; upload two files; create the Node.js app, one
+  cron job and an FTP account; save the FTP details as GitHub secrets (details in M5).
 - M6: re-link Telegram, point n8n at the new address, then remove the `103.237.%` Remote MySQL
   access host in cPanel.
 - Railway: delete the service if you created one.
